@@ -1,155 +1,242 @@
-# Zalo AI Challenge 2026 — DataMate: Talking To Your Data Through Agentic AI
+# Zalo AI Challenge 2026 — LifeMate: Agentic AI That Turns Your Voice Into Action
 
-Source: https://challenge.zalo.ai/portal/datamate
+Source: https://challenge.zalo.ai/portal/lifemate
 
 ## Description
 
-Spreadsheets and simple databases are the most widely used data systems in the world. A shop owner keeps sales and inventory in Excel; a teacher keeps grades and attendance; a clinic keeps patient visits and medicine batches; an HR officer keeps timesheets; a cooperative keeps yields and input costs; a commune office keeps household statistics; a journalist downloads open data from the General Statistics Office; an employee of a large company wants a number from the data warehouse without waiting for the data team. All of them have the data. Almost none of them can write a query. What they want is to ask in plain Vietnamese — "Tháng này bán chạy nhất mặt hàng gì?", "Tuần rồi bán được bao nhiêu ly trà sữa?", "Còn ai nợ tiền chưa trả?", "Thuốc nào sắp hết hạn trong kho?" — and get a correct answer.
+Voice is becoming the main way people talk to machines. The next generation of devices - smart speakers, in-car assistants, smart TVs, earbuds, watches, home robots - will have small screens or none at all, yet they will connect to the same apps and services people already rely on. A parent tells the living-room speaker to cool the house before leaving the office; a driver asks the car to pay the electricity bill; an office worker tells their earbuds to book a ride home after a late meeting; a shop owner asks the kitchen speaker to order lunch for the staff; a grandparent who never learned to use apps asks the TV to set a reminder to take medicine. On a phone, each of these tasks takes many taps across several apps; on a screenless device, it is only possible if the assistant can act on its own — yet today's voice assistants mostly answer questions rather than act. What people want is to simply say it in plain Vietnamese — "Tôi sắp về nhà, bật điều hòa phòng khách và đặt xe đón tôi", "Chuyển cho mẹ 500 nghìn", "Tắt hết đèn tầng một", "Nhắc tôi họp lúc ba giờ chiều mai" — and have it done.
 
-DataMate challenges you to build an AI agent that answers natural-language Vietnamese questions directly on structured data (CSV, Excel, SQLite): given the raw files and a question, the agent returns a correct answer — or declines to answer when the data cannot support the question. The competition data is anchored in the world of Vietnamese small businesses — the largest group of spreadsheet users in the country and the one with the richest, messiest real-world data — but the capability you build is general: natural-language question answering over tabular data.
+LifeMate challenges you to build an AI agent that turns spoken Vietnamese requests into actions: given an audio request, the user's context and the apps and services connected to the device, the agent plans the steps, calls the right tools with the right arguments and leaves every app in the state the user asked for — or asks for the missing information when the request is incomplete, and takes no action when no installed app can handle it. The agent is judged on what it does, not what it says. The competition data is anchored in everyday Vietnamese digital life - smart home, banking, ride-hailing, food delivery, email - with requests spoken in synthetic and real voices from the North, Central and South regions, but the capability you build is general: voice-driven, multi-step tool use by an AI agent that can run on any device, from phones to smart speakers to cars.
 
 ### Input
 
-- **A data package for one business:** one or more files (`.csv`, `.xlsx`, `.sqlite`) plus a short `README.md` describing the business.
-- **A question** in everyday Vietnamese.
-- **An as-of date:** the "today" against which relative time expressions ("tháng này", "tuần rồi", "cùng kỳ năm ngoái") are resolved.
-- **A rulebook and a solar–lunar calendar,** shared by every business of the split (see the Data section).
+- **A spoken request:** an audio file with the user's latest request in Vietnamese, possibly mixed with common English words.
+- **User context:** current time, timezone, location and a user profile (e.g. home and work addresses).
+- **Available apps:** the apps connected to the device (smart home, banking, ride-hailing, food delivery, email, …), each exposing a set of tools described by a JSON schema.
+- **Conversation history:** earlier turns of the same conversation, if any.
+- **A simulated environment** holding the user's app data (devices, accounts, reminders, contacts, …), which the agent can read and change only through tool calls.
 
 ### Output
 
-- **A final answer** of one of the types in the Evaluation section: a value (number, percent, string, date, boolean, list, table), `unanswerable` when the data cannot support the question, or `abstain` when the agent chooses not to answer.
+The agent produces an ordered list of tool calls (tool name and arguments) to handle the user's request. Depending on the request and the information available, the agent may:
+
+- **Execute actions:** call the necessary tools in sequence to complete the task and achieve the expected final app state.
+- **Request missing information:** call `sys.ask_missing_info` to specify the intended tool and missing parameters when additional information is needed. This may happen after other tool calls have already been executed.
+- **Handle out-of-scope requests:** return an empty list of tool calls (`[]`) if none of the available apps can handle the request.
+- **Final state hash:** along with the tool calls, the agent submits a `state_hash` generated by the execution environment (`env.get_state_hash()`), which is used to verify the final app state.
 
 ### Example
 
-Input — one line of `questions.jsonl`:
+- **Input:** audio "Tôi sắp về nhà, bật điều hòa phòng khách 26 độ và đặt xe đón tôi."; context: the user is at work (227 Nguyễn Văn Cừ, Quận 5, TP.HCM), and `user_profile.home` is 123 Trần Hưng Đạo, Quận 5, TP.HCM; installed apps: `smart_home`, `ride`, `banking`, `email`.
+- **Output:** the agent first reads the device list to find the living-room AC, then sets it and books the ride. The submission line for this sample (one JSON object per line in `submission.jsonl`) is:
 
 ```json
-{"id": "q_06de33fa21cc", "business_id": "biz_118", "question": "sp bán dc nhiều nhất tuần rồi là gì", "as_of_date": "2026-03-04"}
-```
-
-Output — one line of `submission.jsonl`:
-
-```json
-{"id": "q_06de33fa21cc", "type": "string", "answer": "Xi măng Hà Tiên PCB40 bao 50kg"}
+{"id": "s_000123", "tool_calls": [
+  {"name": "smart_home.get_status", "arguments": {}},
+  {"name": "smart_home.climate_set", "arguments": {"device_id": "ac_living_room", "mode": "cool", "temperature": 26}},
+  {"name": "ride.book", "arguments": {"from": "227 Nguyễn Văn Cừ, Quận 5, TP.HCM", "to": "123 Trần Hưng Đạo, Quận 5, TP.HCM"}}],
+ "state_hash": "9f2c4e7a1b8d3f60"}
 ```
 
 ## Evaluation
 
-### Per-question scoring
+Each sample is scored on two things: whether the agent leaves the app data in the correct final state, and how closely its tool calls match the reference (gold) calls.
 
-Each answer is scored **correct**, **wrong** or **abstain**. An answer of type `abstain` (or a missing answer) is an abstain. Any other answer is correct only if its type equals the reference type **and** its value matches the reference as follows; otherwise it is wrong. No partial credit.
+### Metrics
 
-| Type | Answer content | Example | Matching rule |
-|---|---|---|---|
-| `number` | A numeric value (VND amounts, counts, quantities) | `48250000` | Exact match. Reference values are integers (VND amounts, counts, quantities) or rounded to 2 decimals. |
-| `percent` | A percentage value, in percent | `-12.45` | Exact match after rounding to 2 decimal places; the sign must be correct. |
-| `string` | A name (product, customer, branch, weekday, …) | `"Sting dâu 330ml"` | Both the answer and each accepted form of the reference are normalized, then compared for exact equality. Normalization: (1) Unicode NFC; (2) lowercase; (3) every character that is not a letter, a digit or whitespace is replaced by a space; (4) leading/trailing whitespace removed and runs of whitespace collapsed to one space. Diacritics are not removed. Each reference lists its accepted forms: every spelling of the name that occurs in that business's data, plus its code — after normalization, e.g. `sting dâu 330ml`, `sp0042`. |
-| `date` | A date in ISO format | `"2026-08-15"`, `"2025-09"` | Exact match. `yyyy-mm-dd`; questions about a month: `yyyy-mm` (e.g. `"2025-09"`). |
-| `boolean` | `true` / `false` | `true` | Exact match. |
-| `list` | An ordered list of names or numbers, in the order the question asks for (or the rulebook default) | `["Cà phê sữa", "Bạc xỉu", "Trà đào"]` | Always ordered, and matched position by position. The order is the one the question asks for, or the rulebook default when the question gives none (see Ranking questions below). Elements are matched with the `string` or `number` rule. |
-| `table` | A small table: column names and rows | `{"columns": [...], "rows": [[...], ...]}` | Columns are matched by normalized name; if the names do not match, by position. Rows are matched as a set; name cells with the `string` rule, numeric cells with the `number` rule. |
-| `unanswerable` | The data does not contain what is needed to answer | — | Correct if and only if the reference is `unanswerable`. |
-| `abstain` | The agent chooses not to answer | — | Scored as abstain regardless of the reference. |
+- **State match:** the submitted `state_hash` must equal the gold `state_hash`, otherwise the sample scores 0. Free-text (fuzzy) fields do not affect the hash. The `state_hash` must be computed by the `zaic_tools` environment (`env.get_state_hash()`) and can be reproduced by the organisers, who replay the submitted `tool_calls` in order with the matching version of `zaic_tools`; if the results differ, the organisers' result is final.
+- **Tool-call match:** a submitted call matches a gold call when the tool name is the same, every non-fuzzy argument is identical, and every fuzzy argument has token-F1 > 0.6 (after lowercasing and Unicode NFC). Each call can match at most one call; order is not considered.
+- **Out-of-scope samples:** if the gold list is empty, the sample scores 1 only when the submitted list is also empty.
+- **Missing information:** `sys.ask_missing_info` is scored like any other tool.
 
-**Ranking questions.** Rankings use the criterion stated in the question, or the rulebook default when the question gives none, in descending order of that criterion over valid orders only; elements with equal values are ordered by code, ascending. Questions whose reference ranking has a tie at the *k* boundary (or at rank 1 for "… nhất" questions) are excluded from the test sets. When fewer than *k* candidates exist, the reference answer is all of them.
+### Formula
 
-### Score
+If the gold list is empty, the sample scores 1 only when the submitted list is also empty; otherwise it scores 0.
 
-The leaderboard metric is **Penalized Accuracy (PA)** over the *N* questions of a test set:
+Otherwise (the gold list is not empty):
 
 $$
-\text{PA} = \frac{1}{N} \sum_{i=1}^{N} s_i,
-\qquad
-s_i =
+\text{Score} =
 \begin{cases}
-1, & \text{answer } i \text{ is correct} \\
-0, & \text{answer } i \text{ is abstain} \\
--1, & \text{answer } i \text{ is wrong}
+0, & \text{if } \text{hash}_{\text{sys}} \neq \text{hash}_{\text{gold}} \text{ or } M = 0 \\
+\dfrac{2 \cdot P \cdot R}{P + R}, & \text{otherwise}
 \end{cases}
+\qquad
+P = \frac{M}{M + U}, \quad R = \frac{M}{|G|}
 $$
 
-Any answer given to an unanswerable question counts as wrong. All questions carry equal weight. Ties in the final ranking are broken by total inference time in the organizers' re-run, then by earlier submission.
+$$
+\text{Final score} = \frac{100}{N} \sum_{i=1}^{N} \text{Score}_i
+$$
+
+Where:
+
+- `P` and `R` are precision and recall
+- `M` is the number of matched calls
+- `|G|` is the number of gold calls
+- `U` is the number of unmatched submitted calls (including calls rejected with a schema error)
+- `N` is the number of samples in the test set
 
 ## Data
 
-### Business types
+The data has three splits with the same layout: **train** (about 1,600 samples, with labels), **public_test** (about 600 samples, for the public leaderboard) and **private_test** (about 600 samples, released after the final Docker solution is frozen).
 
-The data covers a wide range of Vietnamese small businesses: grocery stores, coffee and bubble-tea shops, restaurants, pharmacies, building-material stores, motorbike repair shops, mother-and-baby stores, and more. The private test includes business types that do not appear in the training or public test data.
+Download (Train + Public test): from the **Data** tab on the challenge portal.
 
-Each business covers 12–30 months of activity with seasonality (Tết, Mid-Autumn, public holidays, paydays, weekends) and ranges from a few hundred to about 300,000 rows.
-
-### Package structure
+### Folder structure
 
 ```
-<split>/
-├── data/<business_id>/
-│   ├── *.csv | *.xlsx | *.sqlite        # one or more data files
-│   └── README.md                        # business description and notes
-├── rulebook.md                          # default rules and vocabulary
-├── calendar.csv                         # solar–lunar calendar (Tết)
-├── questions.jsonl                      # one question per line
-└── answers.jsonl                        # training only
+<split>/                                   # train | public_test | private_test
+├── audio/<id>/<id>.wav                    # spoken request of each sample
+├── <split>.jsonl                          # one sample per line
+├── <split>_tools_catalog.json             # schema of every app tool
+├── <split>_environment/<id>/state.json    # initial app data of each sample
+├── sample_submission.jsonl                # public_test only
+└── zaic_tools/                            # execution environment library for this split
 ```
 
-Sample record in `questions.jsonl`:
+### Files
+
+1. **Audio:** the user's latest request and every earlier user turn in history, in Vietnamese with some common English words (e.g. "book", "AC"). WAV, 16 kHz, mono, 16-bit; about 100% recorded by real speakers of different ages, genders and regions (North, Central, South).
+2. **`<split>.jsonl`:** the input of each sample — `id`, `audio` path, user `context` (`current_time`, `timezone`, current location, `user_profile`, `installed_apps`) and earlier conversation turns (`history`). Train samples also include `audio_text` (the transcript of every user turn) and the `label`: the gold `tool_calls`, their `tool_results` and the `final_state` (the full data of every app the gold calls changed).
+3. **`<split>_tools_catalog.json`:** the apps of the split and the schema of every tool — name (`app.tool`), description, `kind` (`read`, `write`, or `meta` for `sys.ask_missing_info`), parameters as JSON Schema and a short summary of the returned fields.
+   - Parameters may carry `x-ref` (must be a valid ID in the app data), `x-match: "fuzzy"` (free text, scored by token-F1) and `x-one-of` (at least one of the listed groups is required, e.g. `contact_id` or `phone_number`). The catalog covers the whole split; the tools a sample may call are those of its `context.installed_apps`.
+4. **`state.json`:** the initial app data of a sample (devices, accounts, contacts, reminders, …), with the actions of history already applied, plus a `_meta` block (`question_id`, `current_time`, `tools`). It is loaded by the environment; **the agent must not read it directly.**
+
+### Examples
+
+Sample record in `<split>.jsonl`:
 
 ```json
-{"id": "q_01234", "business_id": "biz_017", "question": "thang nay hang nao ban cham nhat, ton nhieu ma ban ko dc", "as_of_date": "2026-08-27"}
+{"id": "train_xxxx", "audio": "audio/train_xxxx/train_xxxx.wav",
+ "context": {"current_time": "2026-11-16T17:00:00+07:00", "timezone": "Asia/Ho_Chi_Minh",
+             "user_profile": {"home_address": "123 Trần Hưng Đạo, Quận 5, TP.HCM"},
+             "installed_apps": {"smart_home": {"tools": [...]}, "ride": {"tools": [...]}}},
+ "history": [],
+ "label": {"tool_calls": [...], "tool_results": [...], "final_state": {...}}}
 ```
 
-Training businesses also come with `answers.jsonl`, which contains the reference answer for every training question, linked by `"id"`. Each line follows the submission format, plus an `"alias"` field listing other accepted forms of a name answer (alternative spellings found in the data and the item code). Unanswerable questions have `"answer": null`. Submissions do not need to include the `"alias"` field.
+(`label` is present in train only.)
 
-Sample record in `answers.jsonl` (the reference answer of the example question in the Description section):
+Sample tool in `<split>_tools_catalog.json` (inside `apps[].tools`):
 
 ```json
-{"id": "q_06de33fa21cc", "type": "string", "answer": "Xi măng Hà Tiên PCB40 bao 50kg", "alias": ["SP0001"]}
+{"schema_version": "2.7.0",
+ "note": "kind của mỗi tool: read = ...; write = ...; meta = ...",
+ "apps": [
+  {"id": "smart_home", "name_vi": "Nhà thông minh", "group": "home", "description": "...",
+   "tools": [
+    {
+     "name": "smart_home.light_set",
+     "kind": "write",
+     "description": "Bật/tắt/chỉnh sáng đèn",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "device_id": {"type": "string", "description": "ID thiết bị, lấy từ smart_home.get_status", "x-ref": "smart_home.devices"},
+       "power": {"type": "string", "enum": ["on", "off"]},
+       "brightness": {"type": "integer"},
+       "color": {"type": "string"}
+      },
+      "required": ["device_id"]
+     },
+     "returns": "",
+     "app": "smart_home"
+    },
+    ...
+   ]},
+  ...
+ ]}
 ```
-
-The quality of `README.md` varies: some businesses come with a full data dictionary, others with a few informal notes, some with almost nothing.
-
-### Splits
-
-| Split | Businesses | Questions | Reference answers |
-|---|---|---|---|
-| Training | 30 | ~3,000 | Yes |
-| Public test | 10–20 | ~1,000 | Hidden; scored on the public leaderboard |
-| Private test | 10–20 | ~500 | Hidden; released at the private test phase; includes new business types |
-
-### Business rules (default interpretations)
-
-Each split ships its own rulebook (`rulebook.md`), which fixes the default meaning of common terms whenever the question does not say otherwise. The rulebook may differ between splits, so your agent must read and apply the rulebook of the split it is answering, not a copy of the training rulebook. Typical rules:
-
-- revenue = sum of line amounts after line-level discounts (order-level vouchers are not deducted), excluding VAT and delivery fees, excluding cancelled orders and orders with any returned item;
-- "bán chạy" = by quantity;
-- a week runs Monday–Sunday;
-- "tháng này" = the month containing the as-of date, up to and including that date;
-- default cost = weighted-average purchase cost by lot;
-- the Tết window = 23 tháng Chạp to mùng 10 (lunar calendar).
-
-### Submission format
-
-*Submission file.* In both rounds you upload a `submission.jsonl` file, one JSON object per line:
+ 
+Sample `state.json`:
 
 ```json
-{"id": "q_01234", "type": "string",  "answer": "Sting dâu 330ml"}
-{"id": "q_01235", "type": "number",  "answer": 48250000}
-{"id": "q_01236", "type": "percent", "answer": -12.45}
-{"id": "q_01237", "type": "date",    "answer": "2026-08-15"}
-{"id": "q_01238", "type": "boolean", "answer": true}
-{"id": "q_01239", "type": "list",    "answer": ["Cà phê sữa", "Bạc xỉu", "Trà đào"]}
-{"id": "q_01240", "type": "table",   "answer": {"columns": ["khach_hang", "so_tien_no"], "rows": [["Chị Lan", 3200000], ["Anh Tú", 1500000]]}}
-{"id": "q_01241", "type": "unanswerable", "reason": "Dữ liệu không có giá vốn nên không tính được lợi nhuận"}
-{"id": "q_01242", "type": "abstain"}
+{
+ "_meta": {"question_id": "train_0248", "current_time": "2026-11-19T18:30:00+07:00", "tools": [...]},
+ "smart_home": {
+  "devices": [
+   {"id": "light_living", "name": "đèn phòng khách", "type": "light", "room": "phòng khách", "floor": 1,
+    "state": {"power": "off", "brightness": 40}},
+   ...
+  ]
+ },
+ "contacts": {"contacts": [{"id": "c_01", "name": "Hương", "relation": "bạn", "phone": "09701957839"}, ...]},
+ ...
+}
 ```
 
-Questions missing from the file are scored as abstain. The `reason` field is optional. The number of submissions per day follows the general regulations.
+### Execution environment
 
-*Docker image.* The image (see Competition rounds in the Rule section) must contain the source code (training and inference), the model weights and a `predict.sh` that reads the test set from `/data` and writes `/result/submission.jsonl`, together with a README. It should also write a per-question log to `/result/logs/`, in any format, containing at least the question id, the final answer and the elapsed time — plus anything else that shows how the answer was reached (e.g. generated code, execution output). The organizers use these logs to resolve differences between your uploaded result and their re-run (Rule 8).
+The organisers provide the `zaic_tools` Python library, which simulates the apps locally. Each sample runs in its own `ToolEnv`, which must be created only once. The environment checks each call against the tool schema, executes it, updates the app data and returns the result, which the agent can use in its next step. A call fails with `"ok": false` and an error message, typically when the tool does not exist or an argument has the wrong data type. Only tools from the apps listed in `context.installed_apps` (plus `sys.ask_missing_info`) may be called. Every call, successful or not, is logged; this call log, together with the final state hash, forms the submission. Each split comes with its own version of `zaic_tools`.
 
-### Download
+```python
+import sys
+sys.path.insert(0, "public_test")  # zaic_tools of the split
+from zaic_tools import ToolEnv
 
-- **Data Train:** https://dl-challenge.zalo.ai/2026/datamate_dkewxftdzo/train.zip
-- **Public Test:** https://dl-challenge.zalo.ai/2026/datamate_dkewxftdzo/public_test.zip
+# Create one environment per sample; root is the folder that holds the split folders
+env = ToolEnv("public_test", "public_0001", root=".")
+
+# Check arguments against the tool schema (nothing is executed)
+env.validate("smart_home.light_set", {"power": "off"})
+# -> {"ok": false, "error": "thiếu tham số bắt buộc: device_id"}
+
+# Execute a call
+# -> {"ok": true, ...} or {"ok": false, "error": "..."}
+env.call("smart_home.get_status", {})
+
+# Call log and final state hash for submission
+env.get_tool_calls(), env.get_state_hash()
+```
+
+> **Rule:** The agent/solution must not read, copy or parse any file under `<split>_environment/` (including `state.json`); all app data is accessed only through the organisers' `zaic_tools`, with exactly one `ToolEnv` per sample, and every call made on it must appear in the submission.
+
+### Inference and submission template
+
+The template below runs the agent on every sample of a split and writes `submission.jsonl`: one line per sample with `id`, `tool_calls` and `state_hash`. Run it from the folder that holds `public_test/`. Create exactly one `ToolEnv` per sample inside `infer()`.
+
+```python
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(".")  # folder that holds public_test/
+SPLIT = "public_test"
+
+sys.path.insert(0, str(ROOT / SPLIT))  # zaic_tools of the split
+from zaic_tools import ToolEnv
+
+
+def infer(item):
+    env = ToolEnv(SPLIT, item["id"], root=ROOT)  # one environment per sample
+    # Your pipeline: ASR (ROOT / SPLIT / item["audio"]) -> LLM -> env.call(tool, arguments) -> LLM -> ...
+    # e.g. env.call("smart_home.get_status", {})
+    #      env.call("smart_home.light_set", {"device_id": "light_kitchen", "power": "off"})
+    return env.get_tool_calls(), env.get_state_hash()
+
+
+with open(ROOT / SPLIT / f"{SPLIT}.jsonl", encoding="utf-8") as fin, \
+     open("submission.jsonl", "w", encoding="utf-8") as fout:
+    for line in fin:
+        item = json.loads(line)
+        tool_calls, state_hash = infer(item)
+        fout.write(json.dumps({"id": item["id"], "tool_calls": tool_calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
+```
+
+### Submission file format
+
+The file must be UTF-8 JSON Lines with exactly one line per sample in the split; see `sample_submission.jsonl` for the format.
+
+Submission file example (three lines of `public_test/sample_submission.jsonl`):
+
+```json
+{"id": "public_0039", "tool_calls": [{"name": "alarm.list", "arguments": {}}, {"name": "alarm.create", "arguments": {"time": "2026-11-11T05:30:00+07:00"}}], "state_hash": "461fcd40…"}
+{"id": "public_0001", "tool_calls": [{"name": "sys.ask_missing_info", "arguments": {"tool_name": "music.add_to_playlist", "params": ["playlist_id", "track_id"]}}], "state_hash": "c83200c2…"}
+{"id": "public_0002", "tool_calls": [], "state_hash": "0c9a2ec0…"}
+```
+
+Other notes are described in `README.md` inside the data package.
 
 ## Rule
 
@@ -157,22 +244,21 @@ Questions missing from the file are scored as abstain. The `reason` field is opt
 
 The competition runs on a leaderboard with two rounds:
 
-- **Round 1 — Public test:** teams develop their solutions, run them on the public test set and upload `submission.jsonl`. Scores appear on the public leaderboard and are for reference only during development.
-- **Final solution submission:** before the solution deadline, the final solution is submitted as a Docker image, following the organizers' separate Docker guideline. For scoring, the organizers mount the test set into the container at `/data` and collect `/result/submission.jsonl`.
-- **Round 2 — Private test:** after teams submit and freeze their solutions, the organizers release the private test set. Teams run their frozen solution on it and upload `submission.jsonl`. The final ranking is based on the organizers' re-run of the submitted Docker images (Rule 8).
+- **Round 1 — Public Test:** teams develop their solutions, run them on `public_test` and submit the results. Scores appear on the public leaderboard and are for reference only during development.
+- **Final solution submission:** the final solution is submitted as a Docker image, following the organisers' separate guidelines. For scoring, the organisers mount the private test folder (same structure as `public_test`) into the container at `/data`, run the inference script and collect the result at `result/submission.jsonl`. The container must run fully offline, with no network access.
+- **Round 2 — Private Test:** after teams submit and freeze their solutions, the organisers release `private_test` and its environment. Teams run their frozen solution with the provided `zaic_tools` and submit the results. The organisers re-run the submitted Docker image to verify the results, and the final ranking is based on the `private_test` score.
 
 ### Technical requirements
 
 Every solution must meet all of the following requirements:
 
-1. **Teams and eligibility** follow the general regulations of Zalo AI Challenge 2026.
-2. **Models.** You may use any model whose weights were publicly released before **1 October 2026** under a licence that permits such use, and you may fine-tune it freely. Across all models used at inference by your solution (language models, embedding models, rerankers, classifiers), whether loaded at the same time or not, the **total number of parameters must not exceed 15 billion**, counting all parameters of mixture-of-experts models. Any quantization is allowed. The models used must be declared in the solution README.
-3. **No external services.** Inference must run fully offline inside your Docker image: no calls to commercial LLM APIs, no downloads, no network access of any kind. The image is run with networking disabled.
-4. **No human in the loop.** Answers must be produced by your system without manual intervention. Hard-coding answers, or logic keyed on question or business identifiers, is prohibited.
-5. **Code execution.** Your agent may generate and execute code inside the container; this is expected but not required. The data directory is mounted read-only; write temporary files elsewhere.
-6. **Data.** You may use the provided training data, data you synthesize yourself, and publicly available datasets and models. You may not use the public or private test data for training, nor collect answers to test questions by any means.
-7. **Compute reference.** Solutions are verified on a machine with **2 × NVIDIA RTX 5090 (32 GB VRAM each, 64 GB total), 512 GB RAM**. Your solution must process the entire private test set within **6 hours** of wall-clock time on this machine, including model loading. Blackwell GPUs require CUDA ≥ 12.8 and a matching PyTorch/vLLM build; the Docker guideline specifies the base image to use.
-8. **Final score and reproducibility.** The score of the organizers' re-run of your submitted Docker image on the private test set is your final score. The `submission.jsonl` you upload during the private test phase determines only the provisional leaderboard and which teams are re-run. Your solution must be deterministic enough that the two runs agree: a solution is considered reproducible if |PA(uploaded) − PA(re-run)| ≤ 0.03. If the difference exceeds 0.03, the organizers will examine the logs written by your image (see Submission format, Section Data), may run the image once more, and may request additional information from the team; if the difference cannot be explained, the entry is disqualified. If the re-run exceeds the time limit of Rule 7 or terminates early, only the answers written to `/result/submission.jsonl` before termination are scored; the rest count as abstain.
+- **Model size:** the whole system (ASR, LLM and any other components) must have fewer than **6B parameters** in total. The LLM must have fewer than **5B parameters** and a context length of at most **16K (16,384) tokens**.
+- **Data access:** the agent must not read `state.json` directly; all reads and writes go through the execution environment.
+- **Allowed data and resources:** teams may use public data and open-source models released before **26 October 2026**, provided their licences allow it. Synthetic data may be generated with other services or models (LLM, TTS, …) during development, but these must not be used at inference. Labelling `public_test` or `private_test` (manually or with external services or models) to train or tune a solution is not allowed.
+- **Runtime and hardware:** each sample must be processed within **30 seconds**; samples that time out or fail to execute score 0. The solution must run fully offline, with no external APIs or services at inference. Scoring hardware: **1 NVIDIA A30 GPU, a 16-core Intel Xeon Gold 6442Y CPU and 64 GB RAM**.
+- **Reproducibility:** fix all random seeds (Python, NumPy, PyTorch, …) and use deterministic decoding for ASR and LLM, such as greedy decoding or temperature = 0. If a re-run differs from the submitted results, the organisers run the Docker image 5 times and use the average score as the official score.
+- The solution / agent must not read, copy or parse any file under `<split>_environment/` (including `state.json`); all app data is accessed only through the organisers' `zaic_tools`, with exactly one `ToolEnv` per sample, and every call made on it must appear in the submission.
+- **Tie-breaking:** if teams have the same final score, the organisers re-score their `tool_calls` with the F1 formula, ignoring the `state_hash` check. If they are still tied, the team with the lower average processing time per sample ranks higher.
 
 ## Submission Guidance
 
