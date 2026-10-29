@@ -1,0 +1,15 @@
+ID: q_403bdc83bc9c | BIZ: dev_003 | HANDLER: h_debt | GIVEN_TYPE: table | FLAG: wants list?
+  Q: top 5 khách hàng có công nợ lớn nhất đến hết ngày 12/05/2026 và số nợ của từng người?
+
+ID: q_7d7ea7cccf26 | BIZ: dev_003 | HANDLER: h_debt | GIVEN_TYPE: table | FLAG: wants list?
+  Q: top 3 khách hàng có công nợ lớn nhất đến hết ngày 12/06/2026 và số nợ của từng người?
+
+ID: q_4c8fda6cf0df | BIZ: dev_006 | HANDLER: h_debt | GIVEN_TYPE: table | FLAG: wants list?
+  Q: tại ngày 11/05/2026 ai đang nợ tiệm nhiều nhất, cho top 3 kèm số nợ từng người nha.
+
+ID: q_0c0a1a780164 | BIZ: dev_008 | HANDLER: h_metric | GIVEN_TYPE: number | FLAG: wants table?
+  Q: thang nay don tra bang vi dien tu duoc bao nhieu dthu?
+
+ID: q_9e6f314a5bd8 | BIZ: dev_010 | HANDLER: h_debt | GIVEN_TYPE: table | FLAG: wants list?
+  Q: 5 khach no nhieu nhat tinh den het ngay 31/07/2026 la ai, tung nguoi con no bao nhieu?
+

@@ -1,0 +1,200 @@
+ID: q_027f5441831d | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng 8/2025 thợ Đoàn Bảo Phúc lãnh bao nhiêu tiền huê hồng?
+  Ans: {'id': 'q_027f5441831d', 'type': 'number', 'answer': 8421700}
+
+ID: q_05cde771f4c3 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th2/2026 không tính xe quay lại bảo hành, bình quân 1 phiếu sửa hết bnhiu tiền?
+  Ans: {'id': 'q_05cde771f4c3', 'type': 'number', 'answer': 226846}
+
+ID: q_06b7f437fcc4 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tho Dam Lan An thang nay lam duoc tong bao nhieu tien roi?
+  Ans: {'id': 'q_06b7f437fcc4', 'type': 'number', 'answer': 25180500}
+
+ID: q_07e2508ad671 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: check jum, shop mik thang nay bn chiec SH Mode khac nhau zo sua hen
+  Ans: {'id': 'q_07e2508ad671', 'type': 'number', 'answer': 27}
+
+ID: q_1205eaa6091a | AsOf: 2026-08-31 | Handler: h_change
+  Q: Doanh thu T8/2025 so thang lien truoc, cao hay thap hon bao nhieu % nhi?
+  Ans: {'id': 'q_1205eaa6091a', 'type': 'percent', 'answer': 16.03}
+
+ID: q_1c0046277ff9 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Bảng hoa hồng thợ th7/2026, ai nhiều tiền thì xếp lên trên nghe.
+  Ans: {'id': 'q_1c0046277ff9', 'type': 'table', 'answer': {'columns': ['tho', 'hoa_hong'], 'rows': [['Đàm Lan An', 9296595], ['Hà Loan Đạt', 7548960], ['Đoàn Bảo Phúc', 5910100], ['Lương Chi Đức', 5737000]]}}
+
+ID: q_20b7bbf203c7 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Hoa hồng từng thợ th 3/26, cho bảng xếp tiền giảm dần nghe?
+  Ans: {'id': 'q_20b7bbf203c7', 'type': 'table', 'answer': {'columns': ['tho', 'hoa_hong'], 'rows': [['Đàm Lan An', 8001675], ['Hà Loan Đạt', 7363040], ['Đoàn Bảo Phúc', 6251840], ['Lương Chi Đức', 5608625]]}}
+
+ID: q_2536e243a16c | AsOf: 2026-08-31 | Handler: h_metric
+  Q: Quý 2/2026 tổng dthu bnhiu rứa?
+  Ans: {'id': 'q_2536e243a16c', 'type': 'number', 'answer': 284964500}
+
+ID: q_2e00e336cad2 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng ni đếm phiếu sửa xe được mấy phiếu?
+  Ans: {'id': 'q_2e00e336cad2', 'type': 'number', 'answer': 457}
+
+ID: q_31cad30c7e96 | AsOf: 2026-08-31 | Handler: h_metric
+  Q: Tổng dthu tháng 2/26 là bnhiu hè?
+  Ans: {'id': 'q_31cad30c7e96', 'type': 'number', 'answer': 103895500}
+
+ID: q_32733a8ce625 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: 10/2025 dòng xe mô đem lại nhiều tiền sửa nhất?
+  Ans: {'id': 'q_32733a8ce625', 'type': 'string', 'answer': 'wave alpha'}
+
+ID: q_33cb3a334a80 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng 8/2025 thợ Hà Loan Đạt mần được bao nhiêu lượt xe?
+  Ans: {'id': 'q_33cb3a334a80', 'type': 'number', 'answer': 88}
+
+ID: q_34a5b4766a27 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Phiếu có thu tiền tháng 8 năm 2025 trung bình 1 phiếu bao nhiêu tiền hè?
+  Ans: {'id': 'q_34a5b4766a27', 'type': 'number', 'answer': 218604}
+
+ID: q_35b891c4eebe | AsOf: 2026-08-31 | Handler: h_subjective
+  Q: Trong tháng 3/2026, ai là thợ nhiệt tình nhất?
+  Ans: {'id': 'q_35b891c4eebe', 'type': 'unanswerable', 'reason': 'subjective'}
+
+ID: q_36edc7d2e347 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th3/2026 thợ mô làm nhiều lựơt xe nhất?
+  Ans: {'id': 'q_36edc7d2e347', 'type': 'string', 'answer': 'Đàm Lan An'}
+
+ID: q_3da612131082 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th2/2026 thợ mô hoa hồng cao nhất?
+  Ans: {'id': 'q_3da612131082', 'type': 'string', 'answer': 'Hà Loan Đạt'}
+
+ID: q_3e6a7564332d | AsOf: 2026-08-31 | Handler: h_maxday
+  Q: Ngày nào trong tháng 10 năm 2025 tiệm bán được nhiều tiền nhất?
+  Ans: {'id': 'q_3e6a7564332d', 'type': 'date', 'answer': '2025-10-04'}
+
+ID: q_4067c5f50ef7 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th2/2026 tiệm lên bnhiu phiếu sửa xe?
+  Ans: {'id': 'q_4067c5f50ef7', 'type': 'number', 'answer': 470}
+
+ID: q_40a6843b2c37 | AsOf: 2025-11-06 | Handler: h_metric
+  Q: Tong tien ban hang hom qua?
+  Ans: {'id': 'q_40a6843b2c37', 'type': 'number', 'answer': 4038000}
+
+ID: q_4375c623b7c7 | AsOf: 2026-08-31 | Handler: h_maxday
+  Q: Trong tháng 1, ngày mà tiệm bán ra nhiều tiền nhất là ngày nào nhỉ?
+  Ans: {'id': 'q_4375c623b7c7', 'type': 'date', 'answer': '2026-01-31'}
+
+ID: q_4d15340145ad | AsOf: 2026-08-31 | Handler: h_maxday
+  Q: T8/2026 ngay nao ban duoc nhieu tien nhat?
+  Ans: {'id': 'q_4d15340145ad', 'type': 'date', 'answer': '2026-08-30'}
+
+ID: q_4e280a1755de | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Lượt xe sửa điện tháng 8/25 bnhiu?
+  Ans: {'id': 'q_4e280a1755de', 'type': 'number', 'answer': 24}
+
+ID: q_508b7320c153 | AsOf: 2026-08-31 | Handler: h_metric
+  Q: Trong quý 3 năm 2025, doanh thu của cửa hàng được bao nhiêu tiền?
+  Ans: {'id': 'q_508b7320c153', 'type': 'number', 'answer': 261978500}
+
+ID: q_569dcd86abb4 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th3/2026 trung bình mỗi thứ Tư tiệm xửa mấy nượt xe?
+  Ans: {'id': 'q_569dcd86abb4', 'type': 'number', 'answer': 13.5}
+
+ID: q_5ec7806c7f29 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Trong tháng 1/2026, bao nhiêu xe Air Blade khác nhau vào tiệm?
+  Ans: {'id': 'q_5ec7806c7f29', 'type': 'number', 'answer': 42}
+
+ID: q_6b5bd6d88cc7 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Quý 4/2025 phiếu bảo hành chiếm bnhiu % số phiếu thu tiền rứa?
+  Ans: {'id': 'q_6b5bd6d88cc7', 'type': 'percent', 'answer': 2.91}
+
+ID: q_78126a171991 | AsOf: 2025-10-17 | Handler: h_metric
+  Q: Doanh thu bữa ni của tiệm được bao nhiêu?
+  Ans: {'id': 'q_78126a171991', 'type': 'number', 'answer': 3294000}
+
+ID: q_79b2abb21862 | AsOf: 2025-10-05 | Handler: h_metric
+  Q: Hôm qua tiệm thu về bao nhiêu doanh thu?
+  Ans: {'id': 'q_79b2abb21862', 'type': 'number', 'answer': 5602000}
+
+ID: q_7de8d58e315c | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng 9/2025 tiệm thay dầu láp cho bao nhiêu lượt xe?
+  Ans: {'id': 'q_7de8d58e315c', 'type': 'number', 'answer': 26}
+
+ID: q_7f91e434b0fc | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng 10 năm 2025 có mấy chiếc xe vô sửa từ 2 lần trở lênn?
+  Ans: {'id': 'q_7f91e434b0fc', 'type': 'number', 'answer': 33}
+
+ID: q_82711851c76a | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng 5 năm 2026 thợ Đoàn Bảo Phúc sửa được nhiêu lượt xe hè?
+  Ans: {'id': 'q_82711851c76a', 'type': 'number', 'answer': 115}
+
+ID: q_8ce765944937 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: ê, kac ngay thứ 3 thang nay trung binh 1 ngay kó bnhiu luot xe zô shop mik z nè 📊
+  Ans: {'id': 'q_8ce765944937', 'type': 'number', 'answer': 14.0}
+
+ID: q_99f979b5d0b4 | AsOf: 2026-08-31 | Handler: h_change
+  Q: So với tháng trước đó, 7/2026 dthu lên hay xuống mấy %?
+  Ans: {'id': 'q_99f979b5d0b4', 'type': 'percent', 'answer': 3.07}
+
+ID: q_9f2824253517 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: xem júp mik nha, tháng này thợ Đàm Lan An làm đc mí phiếu sửa xe hen
+  Ans: {'id': 'q_9f2824253517', 'type': 'number', 'answer': 116}
+
+ID: q_a225dc12182c | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Trong tháng 9/2025, ai là thợ chăm chỉ nhất?
+  Ans: {'id': 'q_a225dc12182c', 'type': 'string', 'answer': 'Hà Loan Đạt'}
+
+ID: q_ad512cd0cb75 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: 3/26 thợ mô làm ra nhiều tiền nhất rứa?
+  Ans: {'id': 'q_ad512cd0cb75', 'type': 'string', 'answer': 'Đàm Lan An'}
+
+ID: q_b127103da0d2 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Luong Chi Duc thang 4/26 ban tong cong bnhiu tien?
+  Ans: {'id': 'q_b127103da0d2', 'type': 'number', 'answer': 20339500}
+
+ID: q_b3059f66db30 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Thợ nhận nhiều phiếu sửa nhất tháng ni là ai rứa?
+  Ans: {'id': 'q_b3059f66db30', 'type': 'string', 'answer': 'Đoàn Bảo Phúc'}
+
+ID: q_b342fe1e1211 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th4/2026 thợ nào làm ra dthu cao nhất?
+  Ans: {'id': 'q_b342fe1e1211', 'type': 'string', 'answer': 'Hà Loan Đạt'}
+
+ID: q_b6d750b9ba50 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Có bao nhiêu chiếc xe Wave Alpha được mang tới sửa tháng 12/2025, mỗi xe tính một lần?
+  Ans: {'id': 'q_b6d750b9ba50', 'type': 'number', 'answer': 50}
+
+ID: q_c3158f13ca1c | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Th9/2025 đến hết th11/2025 tiệm có bnhiu xe khách quen, tức xe vô sửa từ 2 lần trở lên z?
+  Ans: {'id': 'q_c3158f13ca1c', 'type': 'number', 'answer': 200}
+
+ID: q_c38425d8aec8 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tháng ni bnhiu phiếu sửa có vá ruột xe rứa?
+  Ans: {'id': 'q_c38425d8aec8', 'type': 'number', 'answer': 50}
+
+ID: q_c69505022fd3 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: e ơi cko a xin cái bảng tien hoa hồng kua mọi thợ th11/2025 nha, xep tu cao xuong thap
+  Ans: {'id': 'q_c69505022fd3', 'type': 'table', 'answer': {'columns': ['tho', 'hoa_hong'], 'rows': [['Hà Loan Đạt', 7194720], ['Đoàn Bảo Phúc', 7183120], ['Lương Chi Đức', 6234625], ['Đàm Lan An', 6181560]]}}
+
+ID: q_c803650fe803 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Quý 2/2026 bnhiu nượt xe quay lại bảo hành?
+  Ans: {'id': 'q_c803650fe803', 'type': 'number', 'answer': 39}
+
+ID: q_d3b768308def | AsOf: 2026-08-31 | Handler: h_change
+  Q: Doanh thu tháng 4/2026 tăng dảm bao nhiêu % xo với tháng liền trước?
+  Ans: {'id': 'q_d3b768308def', 'type': 'percent', 'answer': -6.69}
+
+ID: q_e4fd11ebbadf | AsOf: 2026-08-31 | Handler: h_metric
+  Q: Th5/2026 dthu cũa tiệm ra bao nhiêu rứa?
+  Ans: {'id': 'q_e4fd11ebbadf', 'type': 'number', 'answer': 106139500}
+
+ID: q_eb606434a18e | AsOf: 2026-08-31 | Handler: h_repair
+  Q: 08/2026 tiệm nhận mấy phiếu bảo hành rứa?
+  Ans: {'id': 'q_eb606434a18e', 'type': 'number', 'answer': 15}
+
+ID: q_ec8d9cfa0f6b | AsOf: 2026-08-31 | Handler: h_repair
+  Q: Tính bình quân 1 phiếu thu tiền th1/2026 được nhiêu rứa?
+  Ans: {'id': 'q_ec8d9cfa0f6b', 'type': 'number', 'answer': 234644}
+
+ID: q_f3a93a869037 | AsOf: 2026-08-31 | Handler: h_repair
+  Q: 7-2026 tien hang cac phieu tho Ha Loan Dat lam cong lai bnhiu?
+  Ans: {'id': 'q_f3a93a869037', 'type': 'number', 'answer': 23590500}
+
+ID: q_f9c80cc2d330 | AsOf: 2026-08-31 | Handler: h_metric
+  Q: Tháng 11/25 tiệm bán tổng cộng đươcj bnhiu tiền?
+  Ans: {'id': 'q_f9c80cc2d330', 'type': 'number', 'answer': 91808000}
+

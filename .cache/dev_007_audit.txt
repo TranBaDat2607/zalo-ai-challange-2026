@@ -1,0 +1,240 @@
+ID: q_014cdcc1da6e | AsOf: 2026-09-19 | Handler: h_metric
+  Q: 8/26 tiền bán ca chiều là bnhiu?
+  Ans: {'id': 'q_014cdcc1da6e', 'type': 'number', 'answer': 459334000}
+
+ID: q_0acdf488056e | AsOf: 2026-09-19 | Handler: h_change
+  Q: Thang 4 nam 2026 so thang truoc tien ban len hay xuong bao nhieu % z?
+  Ans: {'id': 'q_0acdf488056e', 'type': 'percent', 'answer': -6.28}
+
+ID: q_0f7d15097a8c | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Quý 3/2025 quán bán được bnhiu đh?
+  Ans: {'id': 'q_0f7d15097a8c', 'type': 'number', 'answer': 4917}
+
+ID: q_14565ad8b459 | AsOf: 2025-08-10 | Handler: h_metric
+  Q: Hôm qua cửa hàng bán được bao nhiêu tiền?
+  Ans: {'id': 'q_14565ad8b459', 'type': 'number', 'answer': 26744500}
+
+ID: q_20fc83f06434 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Quý 3 năm 2025 cửa hàng bán được tổng cộng bao nhiêu tiền?
+  Ans: {'id': 'q_20fc83f06434', 'type': 'number', 'answer': 2568866500}
+
+ID: q_244e072341dc | AsOf: 2026-09-19 | Handler: h_purchase
+  Q: Tiền nhập hàng th này, tổng bnhiu?
+  Ans: {'id': 'q_244e072341dc', 'type': 'number', 'answer': 209655700}
+
+ID: q_27e230ca0ed6 | AsOf: 2026-09-19 | Handler: h_share
+  Q: T8/2025 tỉ trọng nhóm khai vị trong dthu là bnhiu %?
+  Ans: {'id': 'q_27e230ca0ed6', 'type': 'percent', 'answer': 6.64}
+
+ID: q_2e131da8a651 | AsOf: 2026-09-19 | Handler: h_cancel
+  Q: Th6/2026 đơn bị huỷ chiếm mấy % z?
+  Ans: {'id': 'q_2e131da8a651', 'type': 'percent', 'answer': 2.15}
+
+ID: q_38f7a53691b3 | AsOf: 2026-09-19 | Handler: h_change
+  Q: 1/2026 dthu hơn hay kém th trước bnhiu %?
+  Ans: {'id': 'q_38f7a53691b3', 'type': 'percent', 'answer': 6.65}
+
+ID: q_393d0d4ee0e2 | AsOf: 2026-04-16 | Handler: h_metric
+  Q: Bữa qua bán ra được nhiêu lon vậy?
+  Ans: {'id': 'q_393d0d4ee0e2', 'type': 'number', 'answer': 81}
+
+ID: q_39f9f14db2a0 | AsOf: 2026-09-19 | Handler: h_cancel
+  Q: Th2/2026 có mấy đơn huỷ z?
+  Ans: {'id': 'q_39f9f14db2a0', 'type': 'number', 'answer': 25}
+
+ID: q_3a7a64626d2d | AsOf: 2026-09-19 | Handler: h_share
+  Q: Dthu từ khách nhóm thân thiết th này chiếm mấy % tổng dthu?
+  Ans: {'id': 'q_3a7a64626d2d', 'type': 'percent', 'answer': 15.25}
+
+ID: q_3b67b4302890 | AsOf: 2026-09-19 | Handler: h_share
+  Q: 05/2026 nhóm hải sản chiếm mấy % dthu cả quán?
+  Ans: {'id': 'q_3b67b4302890', 'type': 'percent', 'answer': 8.21}
+
+ID: q_3cd196c4dc4d | AsOf: 2026-09-19 | Handler: h_cancel
+  Q: 7/2026 quan bi huy bao nhieu don?
+  Ans: {'id': 'q_3cd196c4dc4d', 'type': 'number', 'answer': 29}
+
+ID: q_3d519482d665 | AsOf: 2026-04-10 | Handler: h_metric
+  Q: Bữa nay quán bán được mấy đơn rồi?
+  Ans: {'id': 'q_3d519482d665', 'type': 'number', 'answer': 61}
+
+ID: q_3f807c338eb9 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Nhóm gỏi T12/2025 bán được tổng cộng bnhiu tiền?
+  Ans: {'id': 'q_3f807c338eb9', 'type': 'number', 'answer': 80336000}
+
+ID: q_4ad0311ba5f9 | AsOf: 2025-08-15 | Handler: h_metric
+  Q: Tien ban hom qua, tong bao nhieu nhi?
+  Ans: {'id': 'q_4ad0311ba5f9', 'type': 'number', 'answer': 25753000}
+
+ID: q_4bb10819b3a3 | AsOf: 2026-09-19 | Handler: h_cancel
+  Q: alo th3/2025 wan mik huy bnhiu don z ta
+  Ans: {'id': 'q_4bb10819b3a3', 'type': 'number', 'answer': 33}
+
+ID: q_4e331ce1a042 | AsOf: 2025-10-25 | Handler: h_metric
+  Q: Tuần trước ca sáng bán được bao nhiêu tiền?
+  Ans: {'id': 'q_4e331ce1a042', 'type': 'number', 'answer': 72476500}
+
+ID: q_4fe561cc6493 | AsOf: 2026-09-19 | Handler: h_cancel
+  Q: 07/2025 tỉ lệ đơn huỷ bnhiu %?
+  Ans: {'id': 'q_4fe561cc6493', 'type': 'percent', 'answer': 1.91}
+
+ID: q_520e8c3f5c02 | AsOf: 2026-09-10 | Handler: h_metric
+  Q: dthu cua don ban qua Zalo OA thang nay bnhiu?
+  Ans: {'id': 'q_520e8c3f5c02', 'type': 'number', 'answer': 11245500}
+
+ID: q_5336ec08027b | AsOf: 2026-05-10 | Handler: h_metric
+  Q: Cho tôi biết doanh thu hôm qua.
+  Ans: {'id': 'q_5336ec08027b', 'type': 'number', 'answer': 31809500}
+
+ID: q_55cfcde4c03f | AsOf: 2026-02-22 | Handler: h_metric
+  Q: tuần trc ca chiều dduowcj mí đơn tổg cộg zị ha
+  Ans: {'id': 'q_55cfcde4c03f', 'type': 'number', 'answer': 116}
+
+ID: q_575157e63e1c | AsOf: 2026-09-19 | Handler: h_customer_rank
+  Q: 5 khách mua nhiều tiền nhất th3/2025 là ai z?
+  Ans: {'id': 'q_575157e63e1c', 'type': 'list', 'answer': ['Doãn Khoa Cường', 'Lê Long Khoa', 'Ngô Hồng Duy', 'Cao Huy Hương', 'Phạm Bình Sơn']}
+
+ID: q_588a7c489b8e | AsOf: 2026-09-19 | Handler: h_change
+  Q: Tien ban th8/2026 so th8/2025, cao hay thap hon bnhiu %?
+  Ans: {'id': 'q_588a7c489b8e', 'type': 'percent', 'answer': -6.26}
+
+ID: q_599716cf226a | AsOf: 2026-09-19 | Handler: h_staff
+  Q: Dthu nhân viên mã NV004 th3/2026, bnhiu?
+  Ans: {'id': 'q_599716cf226a', 'type': 'number', 'answer': 158517500}
+
+ID: q_5e195033ee9d | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Doanh thu của Bia Sài Gòn Special lon trong tháng 8 năm 2025 là bao nhiêu?
+  Ans: {'id': 'q_5e195033ee9d', 'type': 'number', 'answer': 8624000}
+
+ID: q_6172ede181a5 | AsOf: 2026-09-19 | Handler: h_multi
+  Q: Dthu tháng 3 năm 2026 của đơn bán qua Zalo OA và của đơn bán qua điện thoại, mỗi kênh bnhiu?
+  Ans: {'id': 'q_6172ede181a5', 'type': 'list', 'answer': [41119000, 41361000]}
+
+ID: q_699d8e8772a3 | AsOf: 2026-09-19 | Handler: h_staff
+  Q: Th2/2026 nhân viên mã NV001 bán tổng cộng nhiêu tiền?
+  Ans: {'id': 'q_699d8e8772a3', 'type': 'number', 'answer': 136837500}
+
+ID: q_6a52cddced60 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Doanh thu của Sụn gà rang muối trong tháng 8 năm 2026 là bao nhiêu?
+  Ans: {'id': 'q_6a52cddced60', 'type': 'number', 'answer': 21805000}
+
+ID: q_6b6025944b9d | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Doanh thu của Trứng chiên thịt bằm trong tháng 7 năm 2025 là bao nhiêu?
+  Ans: {'id': 'q_6b6025944b9d', 'type': 'number', 'answer': 9180000}
+
+ID: q_6b9c81934530 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: T10/2025 quan ban duoc bao nhieu tien?
+  Ans: {'id': 'q_6b9c81934530', 'type': 'number', 'answer': 861691500}
+
+ID: q_75f74a3060c8 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Th2/2026 trung binh mot don duoc bao nhieu doanh thu?
+  Ans: {'id': 'q_75f74a3060c8', 'type': 'number', 'answer': 533470}
+
+ID: q_77085d36e011 | AsOf: 2026-09-19 | Handler: h_stock
+  Q: Cuối ngày 19/09/2026, hàng còn dư trong kho tính theo giá vốn đáng bao nhiêu tiền?
+  Ans: {'id': 'q_77085d36e011', 'type': 'number', 'answer': 146562947}
+
+ID: q_791de98789d5 | AsOf: 2026-09-19 | Handler: h_staff
+  Q: Th7/2026 nhân diên nào bán giỏi nhất?
+  Ans: {'id': 'q_791de98789d5', 'type': 'string', 'answer': 'NV005'}
+
+ID: q_79a79df3f048 | AsOf: 2026-09-19 | Handler: h_change
+  Q: Dthu tháng 8/25 so với th trước tăng hay giảm mấy %?
+  Ans: {'id': 'q_79a79df3f048', 'type': 'percent', 'answer': -3.44}
+
+ID: q_8103cddd9040 | AsOf: 2026-09-19 | Handler: h_product_rank
+  Q: 3 món bán chạy nhất tháng 8 năm 2026 là món nào?
+  Ans: {'id': 'q_8103cddd9040', 'type': 'list', 'answer': ['Bia Tiger lon', 'Bia Sài Gòn Special lon', 'Bia Heineken lon']}
+
+ID: q_859861209455 | AsOf: 2026-09-19 | Handler: h_purchase
+  Q: Tháng 8/2026 quán cất hàng hết bao nhiêu tiền?
+  Ans: {'id': 'q_859861209455', 'type': 'number', 'answer': 323760800}
+
+ID: q_8818447349a6 | AsOf: 2026-09-19 | Handler: h_multi
+  Q: Th này đơn bán qua Zalo OA dthu bnhiu, còn đơn bán tại quầy bnhiu?
+  Ans: {'id': 'q_8818447349a6', 'type': 'list', 'answer': [26841000, 450312500]}
+
+ID: q_8ab2403c8c80 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Th7/2026 quán đc bnhiu dthu?
+  Ans: {'id': 'q_8ab2403c8c80', 'type': 'number', 'answer': 837243500}
+
+ID: q_8ef70e6d70f8 | AsOf: 2026-09-19 | Handler: h_product_rank
+  Q: Th5/2025 tóp 3 món chạy nhất là gì?
+  Ans: {'id': 'q_8ef70e6d70f8', 'type': 'list', 'answer': ['Bia Tiger lon', 'Bia Sài Gòn Special lon', 'Bia Tiger Bạc lon']}
+
+ID: q_91368b04415b | AsOf: 2026-08-30 | Handler: h_shift_compare
+  Q: cko mik bít xíu, tuan trc dthu ca chieu cao hay thap hon ca sang bnhiu %
+  Ans: {'id': 'q_91368b04415b', 'type': 'percent', 'answer': -1.58}
+
+ID: q_980cef2c769c | AsOf: 2026-09-19 | Handler: h_change
+  Q: Dthu th 6/26 tăng trưởng bnhiu % so th 6/25?
+  Ans: {'id': 'q_980cef2c769c', 'type': 'percent', 'answer': -12.16}
+
+ID: q_99e67ed05dd8 | AsOf: 2026-09-19 | Handler: h_maxday
+  Q: Ngay dthu cao nhat T7/2026, ngay nao nhi?
+  Ans: {'id': 'q_99e67ed05dd8', 'type': 'date', 'answer': '2026-07-05'}
+
+ID: q_99fba89f30fa | AsOf: 2026-09-19 | Handler: h_staff
+  Q: Nhân viên mã NV005 tháng 6/2026, tiền bán được nhiêu z?
+  Ans: {'id': 'q_99fba89f30fa', 'type': 'number', 'answer': 172224000}
+
+ID: q_a2ed59a92ab8 | AsOf: 2025-05-17 | Handler: h_metric
+  Q: Tong tien ban hom nay?
+  Ans: {'id': 'q_a2ed59a92ab8', 'type': 'number', 'answer': 38584000}
+
+ID: q_a6a66b57f28c | AsOf: 2026-07-12 | Handler: h_metric
+  Q: Hqua bán được tổng cộng mấy lon?
+  Ans: {'id': 'q_a6a66b57f28c', 'type': 'number', 'answer': 79}
+
+ID: q_a7dd46bc4b38 | AsOf: 2026-09-19 | Handler: h_product_rank
+  Q: Xem giúp mình tháng 7/2025, hàng nào được khách ưa chuộng nhất?
+  Ans: {'id': 'q_a7dd46bc4b38', 'type': 'string', 'answer': 'Rau muống xào tỏi'}
+
+ID: q_a9f96bee3fa4 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Tháng 6/26 khách nhóm thân thiết mua tổng cộng bnhiu tiền hàng?
+  Ans: {'id': 'q_a9f96bee3fa4', 'type': 'number', 'answer': 129843000}
+
+ID: q_af0446a26a67 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Th 11/25 bình quân mỗi đơn dthu bnhiu?
+  Ans: {'id': 'q_af0446a26a67', 'type': 'number', 'answer': 529401}
+
+ID: q_b3a65abd54c2 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Quý 1/2026 dthu bnhiu?
+  Ans: {'id': 'q_b3a65abd54c2', 'type': 'number', 'answer': 2306809000}
+
+ID: q_b70a59e2e970 | AsOf: 2026-09-19 | Handler: h_cancel
+  Q: Tháng 10/25 bao nhiêu % đơn bị huỷ z?
+  Ans: {'id': 'q_b70a59e2e970', 'type': 'percent', 'answer': 2.25}
+
+ID: q_be3f968523bf | AsOf: 2026-09-19 | Handler: h_shift_compare
+  Q: T6/2026 số đơn ca chiều chênh ca sáng bnhiu %?
+  Ans: {'id': 'q_be3f968523bf', 'type': 'percent', 'answer': 48.92}
+
+ID: q_d0c41c37777e | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Tổng số đĩa nhóm chiên xào bán được trong tháng 1/2026 là bao nhiêu?
+  Ans: {'id': 'q_d0c41c37777e', 'type': 'number', 'answer': 1849}
+
+ID: q_d547526c4d5d | AsOf: 2026-09-19 | Handler: h_staff
+  Q: Thang 1 nam 2026 nhan vien nao ban dc nhieu tien nhat z?
+  Ans: {'id': 'q_d547526c4d5d', 'type': 'string', 'answer': 'NV002'}
+
+ID: q_d75952be2f51 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: 5-2026 dthu được bnhiu vậy?
+  Ans: {'id': 'q_d75952be2f51', 'type': 'number', 'answer': 912757000}
+
+ID: q_e2e4e0639619 | AsOf: 2026-09-19 | Handler: h_subjective
+  Q: Trong tháng 11/2025, sản phẩm nào ngon nhất?
+  Ans: {'id': 'q_e2e4e0639619', 'type': 'unanswerable', 'reason': 'subjective'}
+
+ID: q_e2f1ef732951 | AsOf: 2026-09-19 | Handler: h_metric
+  Q: Th8/2026 trung bình một đơn được bnhiu tiền?
+  Ans: {'id': 'q_e2f1ef732951', 'type': 'number', 'answer': 523525}
+
+ID: q_e322d691b4be | AsOf: 2026-09-19 | Handler: h_change
+  Q: So voi th2/2025, doanh thu th2/2026 tang truong may %?
+  Ans: {'id': 'q_e322d691b4be', 'type': 'percent', 'answer': 29.16}
+
+ID: q_e6ccb4744594 | AsOf: 2026-09-19 | Handler: h_maxday
+  Q: Ngày nào th 1/26 quán bánnhiều tiền nhất z?
+  Ans: {'id': 'q_e6ccb4744594', 'type': 'date', 'answer': '2026-01-10'}
+

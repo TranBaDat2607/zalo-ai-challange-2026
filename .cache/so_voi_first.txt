@@ -1,0 +1,20 @@
+ID: q_4ef479fd4803 | BIZ: dev_002 | HANDLER: h_change
+  Q: So voi thang lien truoc, th10/2025 doanh thu len xuong bao nhieu %?
+  Ans: {'id': 'q_4ef479fd4803', 'type': 'percent', 'answer': 4.67}
+
+ID: q_7bc2b2afb992 | BIZ: dev_006 | HANDLER: h_change
+  Q: So voi thang truoc, doanh thu th5/2026 tang hay giam bao nhieu %?
+  Ans: {'id': 'q_7bc2b2afb992', 'type': 'percent', 'answer': 5.46}
+
+ID: q_a79c3c340077 | BIZ: dev_002 | HANDLER: h_change
+  Q: So voi T4/2025 thi T4/2026 doanh thu tang truong bao nhieu %?
+  Ans: {'id': 'q_a79c3c340077', 'type': 'percent', 'answer': 10.7}
+
+ID: q_d3ef941d6105 | BIZ: dev_008 | HANDLER: h_change
+  Q: So voi thang truoc, th2/2025 doanh thu hon hay kem bao nhieu %?
+  Ans: {'id': 'q_d3ef941d6105', 'type': 'percent', 'answer': -1.28}
+
+ID: q_e322d691b4be | BIZ: dev_007 | HANDLER: h_change
+  Q: So voi th2/2025, doanh thu th2/2026 tang truong may %?
+  Ans: {'id': 'q_e322d691b4be', 'type': 'percent', 'answer': 29.16}
+

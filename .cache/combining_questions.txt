@@ -1,0 +1,24 @@
+ID: q_24a84f354ed0 | BIZ: dev_013 | HANDLER: h_mombaby
+  Q: Thang nay tiem ban duoc may lon sua bot so 2, tat ca cac hang?
+  Ans: {'id': 'q_24a84f354ed0', 'type': 'number', 'answer': 75}
+
+ID: q_27b5996a5f4c | BIZ: dev_003 | HANDLER: h_metric
+  Q: 7 ngay qua tinh ca hom nay ban duoc may don?
+  Ans: {'id': 'q_27b5996a5f4c', 'type': 'number', 'answer': 804}
+
+ID: q_39b7dafd15a3 | BIZ: dev_003 | HANDLER: h_metric
+  Q: 5-2025 quan ban ra bao nhieu ly size L, cong het cac mon?
+  Ans: {'id': 'q_39b7dafd15a3', 'type': 'number', 'answer': 1801}
+
+ID: q_78f694893432 | BIZ: dev_013 | HANDLER: h_mombaby
+  Q: Thang nay bim size L, tinh tat ca cac hang, ban duoc bao nhieu bich?
+  Ans: {'id': 'q_78f694893432', 'type': 'number', 'answer': 166}
+
+ID: q_b362a46fa102 | BIZ: dev_013 | HANDLER: h_mombaby
+  Q: Thang 5/2026 bim size M ban duoc may bich nhi, gop tat ca cac hang?
+  Ans: {'id': 'q_b362a46fa102', 'type': 'number', 'answer': 153}
+
+ID: q_d08785ea5577 | BIZ: dev_014 | HANDLER: h_phone
+  Q: 12-2025 tiem ban dien thoai, tinh ca may moi lan may cu, trung binh moi may gia bao nhieu vay?
+  Ans: {'id': 'q_d08785ea5577', 'type': 'number', 'answer': 8584868}
+
