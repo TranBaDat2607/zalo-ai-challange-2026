@@ -6,7 +6,6 @@ import torch
 from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
 
 DEFAULT_LLM = "Qwen/Qwen3.5-4B"
-DEFAULT_ASR = "vinai/PhoWhisper-medium"
 
 
 def seed_everything(seed: int) -> None:
@@ -17,7 +16,7 @@ def seed_everything(seed: int) -> None:
 
 
 def device_and_dtype():
-    # Kaggle's T4 has no bf16, so fp16 is the GPU dtype here.
+    # Kaggle's T4 has no native bf16, so fp16 is the GPU dtype here.
     return ("cuda", torch.float16) if torch.cuda.is_available() else ("cpu", torch.float32)
 
 
@@ -32,9 +31,12 @@ def load_llm(name: str, adapter: str = None):
     if adapter:
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, adapter)
+        model = model.merge_and_unload()
     return tokenizer, model
 
 
-def render(tokenizer, messages: list, tools: list, add_generation_prompt: bool) -> str:
-    return tokenizer.apply_chat_template(
-        messages, tools=tools, tokenize=False, add_generation_prompt=add_generation_prompt, enable_thinking=False)
+def count_parameters(model) -> dict:
+    """Total, and without any vision tower that the agent never runs."""
+    total = sum(p.numel() for p in model.parameters())
+    vision = sum(p.numel() for n, p in model.named_parameters() if "visual" in n or "vision" in n)
+    return {"total": total, "vision": vision, "text": total - vision}

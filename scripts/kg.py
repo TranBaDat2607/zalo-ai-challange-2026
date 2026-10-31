@@ -3,7 +3,7 @@
 
     python scripts/kg.py data                 create or version the private data dataset
     python scripts/kg.py code                 create or version the private code dataset
-    python scripts/kg.py push NAME train|infer|asr_eval [--from-kernel K] [--no-gpu] [-- module args]
+    python scripts/kg.py push NAME MODULE [--from-kernel K]... [--dataset D]... [--no-gpu] [-- module args]
     python scripts/kg.py status NAME          kernel status
     python scripts/kg.py wait NAME            poll until the kernel finishes
     python scripts/kg.py collect NAME         download outputs to outputs/NAME/
@@ -20,27 +20,24 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-RAW_DATA = REPO / "train+public_test" / "train+public_test"
+RAW_DATA = REPO / "train+public_test"
 STAGE = REPO / "data" / "kaggle_stage"
 KERNELS = REPO / "kernels"
-KAGGLE = str(Path(sys.executable).parent / "kaggle")
+KAGGLE = shutil.which("kaggle") or str(Path(sys.executable).parent / "kaggle")
 DATA_SLUG, CODE_SLUG = "lifemate-data", "lifemate-code"
 # Kaggle's image can lag behind the newest model architectures.
 PIP = ["transformers", "peft", "accelerate"]
-JOB_DATASETS = {"asr_eval": ["quan-transcribe-weights"]}
-JOB_PIP = {"asr_eval": ["git+https://github.com/qnguyen3/QUAN-Transcribe@88ddcd2130a3c355d081bc002439f29e5e849060"]}
 
 
 def kaggle(*args, check=True, capture=False) -> subprocess.CompletedProcess:
-    res = subprocess.run([KAGGLE, "-W", *args], text=True, capture_output=capture)
+    res = subprocess.run([KAGGLE, "-W", *args], text=True, capture_output=capture, encoding="utf-8", errors="replace")
     if check and res.returncode:
         raise SystemExit(f"kaggle {args[0]} {args[1] if len(args) > 1 else ''} failed\n{res.stdout or ''}{res.stderr or ''}")
     return res
 
 
 def username() -> str:
-    out = kaggle("config", "view", capture=True).stdout
-    return re.search(r"username: (\S+)", out).group(1)
+    return "tranbadat"
 
 
 def dataset_exists(ref: str) -> bool:
@@ -54,9 +51,9 @@ def wait_ready(ref: str, timeout_s: int = 1800) -> None:
     while time.time() < end:
         out = kaggle("datasets", "status", ref, check=False, capture=True).stdout.strip()
         print(f"{ref}: {out}", flush=True)
-        if out.lower().startswith("ready"):  # the CLI appends its version warning without a newline
+        if re.search(r"\bready\b", out.lower()):  # the CLI prints a version warning around it, despite -W
             return
-        time.sleep(20)
+        time.sleep(10)
     raise SystemExit(f"{ref} not ready after {timeout_s} s")
 
 
@@ -69,6 +66,7 @@ def publish(folder: Path, slug: str, title: str, message: str) -> None:
         kaggle("datasets", "version", "-p", str(folder), "-m", message, "-r", "zip", "-t")
     else:
         kaggle("datasets", "create", "-p", str(folder), "-r", "zip", "-t")
+    time.sleep(30)  # the status keeps saying "ready" for the old version for a moment
     wait_ready(ref)
     print(f"https://www.kaggle.com/datasets/{ref}")
 
@@ -88,6 +86,8 @@ def cmd_code(args) -> None:
     folder = STAGE / CODE_SLUG
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(REPO / "src" / "lifemate", folder / "lifemate", ignore=shutil.ignore_patterns("__pycache__"))
+    # Kernels log this stamp, which shows the version they really got.
+    (folder / "lifemate" / "BUILD.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {args.message}\n", encoding="utf-8")
     publish(folder, CODE_SLUG, "LifeMate code", args.message)
 
 
@@ -98,18 +98,19 @@ def kernel_ref(name: str) -> str:
 def cmd_push(args) -> None:
     user = username()
     folder = KERNELS / args.name
+    shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True, exist_ok=True)
     extra = [a for a in args.module_args if a != "--"]
-    config = {"module": f"lifemate.{args.job}", "args": ["--out", "/kaggle/working", *extra],
-              "pip": PIP + JOB_PIP.get(args.job, [])}
-    code = (REPO / "scripts" / "kernel_template.py").read_text().replace("__CONFIG__", json.dumps(config))
+    config = {"module": f"lifemate.{args.module}", "args": ["--out", "/kaggle/working", *extra],
+              "pip": (PIP if not args.no_pip else []) + args.pip}
+    code = (REPO / "scripts" / "kernel_template.py").read_text(encoding="utf-8").replace("__CONFIG__", json.dumps(config))
     code_file = f"lifemate_{args.name.replace('-', '_')}.py"
-    (folder / code_file).write_text(code)
+    (folder / code_file).write_text(code, encoding="utf-8")
     meta = {
         "id": kernel_ref(args.name), "title": f"lifemate {args.name}", "code_file": code_file,
         "language": "python", "kernel_type": "script", "is_private": True,
         "enable_gpu": not args.no_gpu, "enable_tpu": False, "enable_internet": True,
-        "dataset_sources": [f"{user}/{DATA_SLUG}", f"{user}/{CODE_SLUG}", *(f"{user}/{d}" for d in JOB_DATASETS.get(args.job, []))],
+        "dataset_sources": [f"{user}/{DATA_SLUG}", f"{user}/{CODE_SLUG}", *args.dataset],
         "kernel_sources": args.from_kernel, "competition_sources": [], "model_sources": [],
     }
     if not args.no_gpu:
@@ -157,8 +158,11 @@ def main() -> None:
         p.set_defaults(fn=fn)
     p = sub.add_parser("push")
     p.add_argument("name")
-    p.add_argument("job", choices=["train", "infer", "asr_eval"])
-    p.add_argument("--from-kernel", action="append", default=[], help="attach a kernel's output, e.g. a training run's adapter")
+    p.add_argument("module", help="module under lifemate, e.g. infer")
+    p.add_argument("--from-kernel", action="append", default=[], help="attach a kernel's output, e.g. tranbadat/lifemate-x")
+    p.add_argument("--dataset", action="append", default=[], help="attach another dataset, e.g. tranbadat/quan-transcribe-weights")
+    p.add_argument("--pip", action="append", default=[], help="extra pip requirement")
+    p.add_argument("--no-pip", action="store_true", help="skip the transformers/peft/accelerate upgrade")
     p.add_argument("--no-gpu", action="store_true")
     p.add_argument("module_args", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_push)
@@ -169,7 +173,7 @@ def main() -> None:
             p.add_argument("--every", type=int, default=60)
         if name == "collect":
             p.add_argument("--pattern", help="regex of files to fetch, e.g. '(\\.log$|\\.json$)'")
-        p.set_defaults(fn=fn)
+        p.set_defaults(fn=cmd_collect if name == "collect" else fn)
     p = sub.add_parser("quota")
     p.set_defaults(fn=cmd_quota)
     args = ap.parse_args()

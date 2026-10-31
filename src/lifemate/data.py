@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-LOCAL_ROOT = Path(__file__).resolve().parents[2] / "train+public_test" / "train+public_test"
+LOCAL_ROOT = Path(__file__).resolve().parents[2] / "train+public_test"
 KAGGLE_INPUT = Path("/kaggle/input")
 _SKIP_DIRS = {"audio", "zaic_tools"}
 
