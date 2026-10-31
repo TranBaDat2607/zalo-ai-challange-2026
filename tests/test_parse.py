@@ -35,6 +35,12 @@ def test_parse_call_rejects_text_and_malformed():
     assert infer.parse_call("<tool_call>{oops</tool_call>") is None
 
 
+def test_merge_readings_drops_duplicates_and_keeps_order():
+    infer = _infer()
+    assert infer.merge_readings(["Bật đèn nhé.", "bật đèn nhé", "bật điện nhé"]) == "Bật đèn nhé. | bật điện nhé"
+    assert infer.merge_readings(["", "chào"]) == "chào"
+
+
 def test_tidy_sorts_missing_info_params():
     infer = _infer()
     assert infer.tidy("sys.ask_missing_info", {"tool_name": "a.b", "params": ["z", "a"]})["params"] == ["a", "z"]

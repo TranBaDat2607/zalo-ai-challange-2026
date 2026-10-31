@@ -123,13 +123,29 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
 
 
 def load_transcripts(path: str) -> dict:
-    """{audio path: text} from a JSON file or from every *.json under a folder."""
+    """{audio path: text} from a JSON file or from every *.json under a folder.
+
+    A comma-separated list merges several ASR systems: the model sees each differing reading, split by " | ".
+    """
+    if "," in path:
+        parts = [load_transcripts(p) for p in path.split(",")]
+        return {audio: merge_readings([part.get(audio, "") for part in parts]) for audio in parts[0]}
     p = Path(path)
     files = sorted(p.rglob("*.json")) if p.is_dir() else [p]
     out = {}
     for f in files:
         out.update(json.loads(f.read_text(encoding="utf-8")))
     return out
+
+
+def merge_readings(texts: list) -> str:
+    seen, out = set(), []
+    for text in texts:
+        key = " ".join(re.findall(r"[^\W_]+", text.lower()))
+        if text and key not in seen:
+            seen.add(key)
+            out.append(text)
+    return " | ".join(out)
 
 
 def worker(args) -> None:
