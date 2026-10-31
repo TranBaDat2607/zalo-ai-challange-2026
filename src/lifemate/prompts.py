@@ -169,15 +169,18 @@ def apps_to_drop(item: dict) -> list:
     return sorted((a for a in apps if a not in used), key=lambda a: (-len(apps[a]["tools"]), a))
 
 
-def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False, max_len: int = 0) -> tuple:
+def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False, max_len: int = 0,
+                        drop_prob: float = 0.0, rng=None) -> tuple:
     """(ids, labels) of a gold conversation, built segment by segment exactly as the agent loop feeds it.
 
-    ``tok`` maps text to token ids. Only assistant turns of the latest request carry labels. When ``max_len`` is set and
-    the conversation is longer, unrelated apps leave the tool list one at a time, so long samples still train on a T4.
-    An out-of-scope sample keeps its list: dropping apps there could only make the "no tool" answer easier.
+    ``tok`` maps text to token ids. Only assistant turns of the latest request carry labels. Unrelated apps leave the
+    tool list with probability ``drop_prob``, which makes training steps cheaper, and then one at a time while the
+    conversation is longer than ``max_len``, so long samples still train on a T4. An out-of-scope sample keeps its list:
+    dropping apps there could only make the "no tool" answer easier.
     """
-    dropped = frozenset()
     removable = apps_to_drop(item) if item["label"]["tool_calls"] else []
+    dropped = frozenset(a for a in removable if drop_prob and rng.random() < drop_prob)
+    removable = [a for a in removable if a not in dropped]
     while True:
         ids, labels = _encode_once(item, transcripts, catalog, tok, denoise, dropped)
         if not max_len or len(ids) <= max_len or not removable:

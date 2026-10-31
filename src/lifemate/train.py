@@ -62,6 +62,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--max-hours", type=float, default=8.0)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--denoise", action="store_true", help="the first turn restates the request before calling tools")
+    ap.add_argument("--tool-drop", type=float, default=0.0, help="chance that an app the gold calls do not use leaves the tool list")
+    ap.add_argument("--noisy-only", action="store_true", help="with --transcripts: skip the variant with gold transcripts")
     args = ap.parse_args(argv)
 
     models.seed_everything(args.seed)
@@ -92,16 +94,20 @@ def main(argv=None) -> dict:
     scaler = torch.amp.GradScaler(device, enabled=dtype == torch.float16)
 
     encoded = []
+    drop_rng = random.Random(args.seed)
     for item in items:
-        variants = [prompts.gold_transcripts(item)]
+        variants = []
+        if noisy is None or not args.noisy_only:
+            variants.append(prompts.gold_transcripts(item))
         if noisy is not None:
             variants.append(noisy)
         for texts in variants:
             ids, labels = encode_conversation(item, texts, catalog, lambda t: tokenizer(t, add_special_tokens=False)["input_ids"],
-                                              args.denoise, args.max_seq_len)
+                                              args.denoise, args.max_seq_len, args.tool_drop, drop_rng)
             if len(ids) <= args.max_seq_len:
                 encoded.append((torch.tensor([ids]), torch.tensor([labels])))
-    print(f"encoded {len(encoded)} conversations from {len(items)} samples, longest {max(e[0].shape[1] for e in encoded)}", flush=True)
+    sizes = sorted(e[0].shape[1] for e in encoded)
+    print(f"encoded {len(encoded)} conversations from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
 
     total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
     warmup = max(10, total_steps // 20)
