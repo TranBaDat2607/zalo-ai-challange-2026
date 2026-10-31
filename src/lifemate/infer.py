@@ -75,10 +75,10 @@ class Generator:
         return generated, cache, fed
 
 
-def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2) -> dict:
+def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False) -> dict:
     """Calls ``env`` until the model stops. env.validate is free, so a rejected call never reaches the call log."""
     stats = {"steps": 0, "repairs": 0, "max_prompt_tokens": 0, "stop": "done", "gen_tokens": 0, "turns": []}
-    ids = gen.encode(prompt + prompts.GEN_PREFIX)
+    ids = gen.encode(prompt + (prompts.THINK_OPEN if denoise else prompts.GEN_PREFIX))
     cache, fed = None, 0
     seen_calls = set()
     while stats["steps"] < max_steps:
@@ -160,7 +160,8 @@ def worker(args) -> None:
             start = time.monotonic()
             env = tool_env(args.split, item["id"], root=root)  # exactly one per sample
             texts = prompts.gold_transcripts(item) if transcripts is None else transcripts
-            stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps)
+            stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
+                              denoise=args.denoise)
             calls, state_hash = env.get_tool_calls(), env.get_state_hash()
             fout.write(json.dumps({"id": item["id"], "tool_calls": calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
             fout.flush()
@@ -218,6 +219,7 @@ def main(argv=None) -> None:
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--budget-s", type=float, default=25.0, help="no new step after this long; the limit is 30 s")
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--denoise", action="store_true")
     ap.add_argument("--gpus", type=int, default=2)
     ap.add_argument("--shard", type=int, default=-1)
     ap.add_argument("--shards", type=int, default=1)
