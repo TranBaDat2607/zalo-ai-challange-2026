@@ -41,10 +41,11 @@ def test_gold_replay_scores_100_on_train():
         assert scorer.score_sample(item["label"]["tool_calls"], h, item["label"]["tool_calls"], h, catalog) == 1, item["id"]
 
 
-def test_gold_conversation_alternates_call_and_result():
+def test_prompt_lists_installed_tools_and_the_latest_request():
     root = data.find_root("train")
     catalog = data.load_catalog("train", root)
     for item in data.load_split("train", root)[:200]:
-        msgs = prompts.gold_conversation(item)
-        assert msgs[-1]["content"] == prompts.DONE
-        assert prompts.tool_schemas(item, catalog)[-1]["function"]["name"] == "sys.ask_missing_info"
+        text = prompts.prompt_text(item, prompts.gold_transcripts(item), catalog)
+        assert prompts.tool_names(item, catalog)[-1] == "sys.ask_missing_info"
+        assert "sys.ask_missing_info(" in text
+        assert text.endswith(prompts.turn("user", item["audio_text"]))
