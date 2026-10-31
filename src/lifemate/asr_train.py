@@ -41,7 +41,8 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     out = Path(args.out) / tag
     out.mkdir(parents=True, exist_ok=True)
     processor = AutoProcessor.from_pretrained(args.model)
-    model = WhisperForConditionalGeneration.from_pretrained(args.model, dtype=torch.float32)
+    # With LoRA only the adapter trains, so the frozen weights can stay in half precision and fit a T4.
+    model = WhisperForConditionalGeneration.from_pretrained(args.model, dtype=torch.float16 if args.lora_r else torch.float32)
     model.generation_config.language = "vi"
     model.generation_config.task = "transcribe"
     model.generation_config.forced_decoder_ids = None
@@ -65,14 +66,15 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     scaler = torch.amp.GradScaler("cuda")
 
     tokenizer = processor.tokenizer
-    prefix = tokenizer.get_decoder_prompt_ids(language="vi", task="transcribe") if hasattr(tokenizer, "get_decoder_prompt_ids") else None
-    print(tag, "decoder prompt", prefix, flush=True)
+    tokenizer.set_prefix_tokens(language="vi", task="transcribe")
+    start_token = (model.get_base_model() if args.lora_r else model).config.decoder_start_token_id
 
     def collate(batch):
         feats = processor([read_audio(str(root / a)) for a, _ in batch], sampling_rate=16000, return_tensors="pt")
-        tokenizer.set_prefix_tokens(language="vi", task="transcribe")
         labels = tokenizer([t for _, t in batch], return_tensors="pt", padding=True, truncation=True, max_length=220)
         ids = labels.input_ids.masked_fill(labels.attention_mask == 0, -100)
+        if (ids[:, 0] == start_token).all():  # the model puts the start token back when it shifts the labels
+            ids = ids[:, 1:]
         return feats.input_features, ids
 
     @torch.inference_mode()
@@ -85,7 +87,8 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
             part = [clips[i] for i in order[start:start + batch_size]]
             feats = processor([read_audio(str(root / a)) for a, _ in part], sampling_rate=16000, return_tensors="pt").input_features
             with torch.autocast("cuda", dtype=torch.float16):
-                ids = model.generate(input_features=feats.to("cuda"), do_sample=False, num_beams=1, max_new_tokens=220, language="vi", task="transcribe")
+                ids = model.generate(input_features=feats.to("cuda", dtype=torch.float16 if args.lora_r else torch.float32),
+                                     do_sample=False, num_beams=1, max_new_tokens=220, language="vi", task="transcribe")
             for (audio, ref), text in zip(part, processor.batch_decode(ids, skip_special_tokens=True)):
                 text = text.strip()
                 texts[audio] = text
@@ -120,7 +123,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
             for g in optim.param_groups:
                 g["lr"] = lr
             with torch.autocast("cuda", dtype=torch.float16):
-                loss = model(input_features=feats.to("cuda"), labels=ids.to("cuda")).loss
+                loss = model(input_features=feats.to("cuda", dtype=torch.float16 if args.lora_r else torch.float32), labels=ids.to("cuda")).loss
             scaler.scale(loss).backward()
             scaler.unscale_(optim)
             torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -142,7 +145,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
             print(json.dumps({"tag": tag, **history[-1], "min": round((time.monotonic() - started) / 60, 1)}), flush=True)
             if wer < best:
                 best = wer
-                (model.save_pretrained if args.lora_r else model.save_pretrained)(out / "best")
+                model.save_pretrained(out / "best")
     if not eval_clips or best == 1e9:
         model.save_pretrained(out / "best")
     processor.save_pretrained(out / "best")
@@ -202,10 +205,15 @@ def main(argv=None) -> None:
     ap.add_argument("--lora-r", type=int, default=0)
     ap.add_argument("--max-hours", type=float, default=3.0)
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--gpus", type=int, default=2)
     args = ap.parse_args(argv)
 
     Path(args.out).mkdir(parents=True, exist_ok=True)
     if args.fold > -2:
+        worker(args)
+        return
+    if args.gpus == 1:  # called from a jobs.py chain: stay on this process's GPU
+        args.fold = -1 if args.plan == "full" else int(args.plan)
         worker(args)
         return
     procs = []

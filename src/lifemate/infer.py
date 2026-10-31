@@ -142,7 +142,7 @@ def worker(args) -> None:
     catalog = data.load_catalog(args.split, root)
     tool_env = data.import_tool_env(args.split, root)
     if args.ids_file:
-        keep = set(json.loads(Path(args.ids_file).read_text()))
+        keep = data.id_set(args.ids_file)
         items = [i for i in items if i["id"] in keep]
     if args.limit:
         items = items[: args.limit]

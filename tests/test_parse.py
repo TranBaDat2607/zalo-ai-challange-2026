@@ -57,3 +57,19 @@ def test_step_text_is_a_prefix_of_the_next_prompt():
     step = prompts.step_text("a.b", {"x": "é"}, {"ok": True})
     assert step.startswith(prompts.GEN_PREFIX + '<tool_call>\n{"name":"a.b","arguments":{"x":"é"}}\n</tool_call><|im_end|>\n')
     assert step.endswith('</tool_response><|im_end|>\n')
+
+
+def test_encode_conversation_labels_only_assistant_turns():
+    prompts = _load("prompts")
+    catalog = {"a.b": {"name": "a.b", "description": "x", "parameters": {"properties": {}}}, "sys.ask_missing_info": {"name": "sys.ask_missing_info", "description": "y", "parameters": {"properties": {}}}}
+    item = {"id": "t", "audio": "x.wav", "audio_text": "gold words", "history": [],
+            "context": {"current_time": "2026-11-16T17:00:00+07:00", "user_profile": {}, "installed_apps": {"a": {"tools": ["a.b"]}}},
+            "label": {"tool_calls": [{"name": "a.b", "arguments": {}}], "tool_results": [{"ok": True}]}}
+    tok = lambda text: list(text)  # one token per character is enough to check the alignment
+    ids, labels = prompts.encode_conversation(item, {"x.wav": "noisy words"}, catalog, tok, denoise=True)
+    assert len(ids) == len(labels)
+    target = "".join(i for i, l in zip(ids, labels) if l != -100)
+    assert target == 'gold words\n</think>\n\n<tool_call>\n{"name":"a.b","arguments":{}}\n</tool_call><|im_end|>Xong.<|im_end|>'
+    prompt = "".join(ids)
+    assert prompt.endswith(prompts.GEN_PREFIX + "Xong.<|im_end|>")
+    assert "<|im_start|>user\nnoisy words<|im_end|>\n<|im_start|>assistant\n<think>\ngold words" in prompt

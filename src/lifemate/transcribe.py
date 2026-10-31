@@ -32,8 +32,8 @@ def worker(args) -> None:
         audio = paths_of(data.load_split(split, root))[args.shard::args.shards]
         start = time.monotonic()
         texts = backend.transcribe([str(Path(root) / split / p) for p in audio], args.batch_size)
-        part = Path(args.out) / f"{split}.part{args.shard}.json"
-        part.write_text(json.dumps(dict(zip(audio, texts)), ensure_ascii=False, indent=0), encoding="utf-8")
+        name = f"{split}.json" if args.shards == 1 else f"{split}.part{args.shard}.json"
+        (Path(args.out) / name).write_text(json.dumps(dict(zip(audio, texts)), ensure_ascii=False, indent=0), encoding="utf-8")
         print(f"{split} shard {args.shard}: {len(audio)} clips in {time.monotonic() - start:.0f} s", flush=True)
 
 

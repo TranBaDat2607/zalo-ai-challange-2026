@@ -16,31 +16,10 @@ import torch
 from peft import LoraConfig, get_peft_model
 
 from . import data, models, prompts
+from .prompts import encode_conversation
 
 # Qwen3.5 mixes full attention (q/k/v/o_proj, every 4th layer) and linear attention (in_proj_*, out_proj); adapt both and the MLP.
 _TARGETS = r"^(?!.*(visual|vision)).*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$"
-
-
-def encode(item: dict, transcripts: dict, catalog: dict, tokenizer, max_len: int):
-    """(input_ids, labels) of one conversation, built segment by segment exactly as the agent loop sees it."""
-    def tok(text):
-        return tokenizer(text, add_special_tokens=False)["input_ids"]
-
-    ids = tok(prompts.prompt_text(item, transcripts, catalog) + prompts.GEN_PREFIX)
-    labels = [-100] * len(ids)
-    for call, result in zip(item["label"]["tool_calls"], item["label"]["tool_results"]):
-        target = tok(prompts.call_text(call["name"], call["arguments"]) + "<|im_end|>")
-        ids += target
-        labels += target
-        context = tok("\n" + prompts.turn("user", prompts.result_text(result)) + prompts.GEN_PREFIX)
-        ids += context
-        labels += [-100] * len(context)
-    target = tok(prompts.DONE + "<|im_end|>")
-    ids += target
-    labels += target
-    if len(ids) > max_len:
-        return None
-    return torch.tensor([ids]), torch.tensor([labels])
 
 
 def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> float:
@@ -85,7 +64,7 @@ def main(argv=None) -> dict:
     root = data.find_root("train")
     items = data.load_split("train", root)
     catalog = data.load_catalog("train", root)
-    holdout = set(json.loads(Path(args.holdout_file).read_text())) if args.holdout_file else set()
+    holdout = data.id_set(args.holdout_file) if args.holdout_file else set()
     items = [i for i in items if i["id"] not in holdout]
     noisy = None
     if args.transcripts:
@@ -114,9 +93,9 @@ def main(argv=None) -> dict:
         if noisy is not None:
             variants.append(noisy)
         for texts in variants:
-            enc = encode(item, texts, catalog, tokenizer, args.max_seq_len, args.denoise)
-            if enc is not None:
-                encoded.append(enc)
+            ids, labels = encode_conversation(item, texts, catalog, lambda t: tokenizer(t, add_special_tokens=False)["input_ids"], args.denoise)
+            if len(ids) <= args.max_seq_len:
+                encoded.append((torch.tensor([ids]), torch.tensor([labels])))
     print(f"encoded {len(encoded)} conversations from {len(items)} samples, longest {max(e[0].shape[1] for e in encoded)}", flush=True)
 
     total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
