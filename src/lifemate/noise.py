@@ -1,14 +1,18 @@
-"""Make clean synthetic requests look like ASR output, using the word confusions of real transcripts.
+"""Make clean text look like ASR output, using the word confusions of real transcripts.
 
-Synthetic conversations have no audio. Without noise the LLM would see a cleaner kind of text than at inference, so their
-requests get the same substitutions a real ASR made on train audio, at the same word error rate.
+Synthetic conversations have no audio, and LLM training can start before the fine-tuned ASR exists. Either way the LLM should
+see the kind of text it gets at inference, so requests get the substitutions a real ASR made on train audio. Case and punctuation
+stay as they are, because a fine-tuned Whisper keeps them.
 """
 import difflib
+import json
 import random
 import re
 import unicodedata
+from pathlib import Path
 
 _WORD = re.compile(r"[^\W_]+", re.U)
+PACKAGED = Path(__file__).parent / "confusions.json"
 
 
 def _words(text: str) -> list:
@@ -16,7 +20,12 @@ def _words(text: str) -> list:
 
 
 class ConfusionNoise:
-    def __init__(self, pairs: list, min_count: int = 1):
+    def __init__(self, table: dict, seen: dict, wer: float, scale: float = 1.0):
+        self.table, self.seen, self.wer, self.scale = table, seen, wer, scale
+        self.unknown_rate = wer * scale  # words never heard in train get the average error rate
+
+    @classmethod
+    def from_pairs(cls, pairs: list, scale: float = 1.0):
         """``pairs`` holds (reference, hypothesis) transcripts."""
         table, seen, errors, total = {}, {}, 0, 0
         for ref, hyp in pairs:
@@ -34,28 +43,34 @@ class ConfusionNoise:
                 elif op == "delete":
                     for x in a[i1:i2]:
                         table.setdefault(x, []).append("")
-        self.table = {w: v for w, v in table.items() if len(v) >= min_count}
-        self.seen = seen
-        self.wer = errors / max(total, 1)
-        # Words never heard in train get the average error rate, as a random pick among similar-sounding confusions is not known.
-        self.unknown_rate = self.wer
+        return cls(table, seen, errors / max(total, 1), scale)
+
+    @classmethod
+    def packaged(cls, scale: float = 1.0):
+        data = json.loads(PACKAGED.read_text(encoding="utf-8"))
+        return cls(data["table"], data["seen"], data["wer"], scale)
+
+    def dump(self, path: Path) -> None:
+        path.write_text(json.dumps({"wer": self.wer, "table": self.table, "seen": self.seen}, ensure_ascii=False, indent=0), encoding="utf-8")
+
+    def _word(self, word: str, rng: random.Random):
+        low = word.lower()
+        options = self.table.get(low)
+        if options:
+            rate = self.scale * len(options) / max(self.seen.get(low, len(options)), len(options))
+            if rng.random() >= rate:
+                return word
+            choice = rng.choice(options)
+        elif low not in self.seen and len(low) > 2 and rng.random() < self.unknown_rate:
+            choice = _blur(low, rng)
+        else:
+            return word
+        return choice.capitalize() if choice and word[0].isupper() else choice
 
     def apply(self, text: str, rng: random.Random) -> str:
-        out = []
-        for word in _words(text):
-            options = self.table.get(word)
-            if options:
-                rate = len(options) / max(self.seen.get(word, len(options)), len(options))
-                if rng.random() < rate:
-                    choice = rng.choice(options)
-                    if choice:
-                        out.append(choice)
-                    continue
-            elif word not in self.seen and rng.random() < self.unknown_rate and len(word) > 2:
-                out.append(_blur(word, rng))
-                continue
-            out.append(word)
-        return " ".join(out)
+        text = unicodedata.normalize("NFC", text)
+        noisy = _WORD.sub(lambda m: self._word(m.group(), rng), text)
+        return " ".join(noisy.split())
 
 
 def _blur(word: str, rng: random.Random) -> str:
