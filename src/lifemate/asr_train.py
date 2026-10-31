@@ -55,7 +55,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     import torch
     from transformers import AutoProcessor, WhisperForConditionalGeneration
 
-    from .asr import enable_short_context, greedy_decode, log_mel, read_audio, restore_full_context
+    from .asr import enable_short_context, greedy_decode, log_mel, read_audio, restore_full_context, token_limits
     from .asr_eval import edit_distance, normal_tokens
 
     out = Path(args.out) / tag
@@ -71,7 +71,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     base = model
     if args.lora_r:
         from peft import LoraConfig, get_peft_model
-        model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=args.lora_r, lora_dropout=0.05,
+        model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=2 * args.lora_r, lora_dropout=0.05,
                                                  target_modules=["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]))
         model.print_trainable_parameters()
     elif args.freeze_encoder:
@@ -95,9 +95,10 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         order = sorted(range(len(clips)), key=lambda i: len(clips[i][1]))
         for begin in range(0, len(order), batch_size):
             part = [clips[i] for i in order[begin:begin + batch_size]]
-            feats = log_mel(processor.feature_extractor, [read_audio(str(root / a)) for a, _ in part]).to("cuda", dtype=dtype)
+            audio = [read_audio(str(root / a)) for a, _ in part]
+            feats = log_mel(processor.feature_extractor, audio).to("cuda", dtype=dtype)
             with torch.autocast("cuda", dtype=torch.float16):
-                ids = greedy_decode(base, feats, prompt, eos)
+                ids = greedy_decode(base, feats, prompt, eos, token_limits(audio))
             for (_, ref), text in zip(part, processor.batch_decode(ids, skip_special_tokens=True)):
                 r, h = normal_tokens(ref), normal_tokens(text.strip())
                 errors += edit_distance(r, h)
