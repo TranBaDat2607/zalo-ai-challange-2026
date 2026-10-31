@@ -89,7 +89,7 @@ def main(argv=None) -> None:
             paths = [str(Path(root) / split / a) for a in audio]
             readings = [r.transcribe(paths, 8) for r in readers]
             texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}
-            stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + BUDGET_S, args.max_steps, denoise=args.denoise)
+            stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + BUDGET_S, args.max_steps, denoise=args.denoise, catalog=catalog)
             fout.write(json.dumps({"id": item["id"], "tool_calls": env.get_tool_calls(), "state_hash": env.get_state_hash()}, ensure_ascii=False) + "\n")
             fout.flush()
             seconds = time.monotonic() - start
