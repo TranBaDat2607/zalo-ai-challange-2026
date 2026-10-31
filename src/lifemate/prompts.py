@@ -4,6 +4,7 @@ Inference and training share these functions so that the prompt cannot drift. A 
 ``(role, text, trainable)``; the agent loop appends to it, the trainer sets labels on the trainable ones.
 """
 import json
+import re
 from datetime import datetime, timedelta
 
 GEN_PREFIX = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
@@ -13,6 +14,8 @@ THINK_CLOSE = "\n</think>\n\n"
 END = "<|im_end|>\n"
 DONE = "Xong."
 _WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
+_SHORT_DAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+_ID_SOURCE = re.compile(r"^ID [^,]*, lấy từ ")  # "ID thiết bị, lấy từ smart_home.get_status" -> "từ smart_home.get_status"
 
 SYSTEM = """Bạn là trợ lý giọng nói tiếng Việt, xử lý yêu cầu MỚI NHẤT của người dùng bằng cách gọi tool. Lời người dùng đến từ nhận dạng giọng nói nên có thể sai chính tả, sai dấu, thiếu chữ: hãy đoán đúng ý từ ngữ cảnh.
 
@@ -67,7 +70,7 @@ def _short_type(name: str, spec: dict) -> str:
     if tag:
         text += f":{tag}"
     if desc:
-        text += f" ({desc})"
+        text += f" ({_ID_SOURCE.sub('từ ', desc)})"
     return text
 
 
@@ -96,9 +99,9 @@ def calendar_hint(now_iso: str) -> str:
     days = []
     for delta in range(0, 15):
         d = now + timedelta(days=delta)
-        label = {0: " (hôm nay)", 1: " (mai)", 2: " (mốt)"}.get(delta, "")
-        days.append(f"{_WEEKDAYS[d.weekday()]} {d:%Y-%m-%d}{label}")
-    return "; ".join(days)
+        label = {0: " hôm nay", 1: " mai"}.get(delta, "")
+        days.append(f"{_SHORT_DAYS[d.weekday()]} {d.day}/{d.month}{label}")
+    return ", ".join(days)
 
 
 def system_text(item: dict, catalog: dict, drop_apps: frozenset = frozenset()) -> str:
