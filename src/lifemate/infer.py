@@ -17,6 +17,7 @@ from pathlib import Path
 from . import data, prompts
 
 _CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
+_DATETIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$")
 MAX_CONTEXT = 16384  # competition limit on the LLM context length
 
 
@@ -38,11 +39,39 @@ def parse_call(text: str):
     return None
 
 
-def tidy(name: str, arguments: dict) -> dict:
-    """Gold keeps ask_missing_info params sorted; the scorer compares the list as is."""
+def tidy(name: str, arguments: dict, catalog: dict = None) -> dict:
+    """Put arguments in the exact form gold always uses, since the scorer and the state hash compare them as they are.
+
+    ask_missing_info params are sorted, date-times carry seconds and offset, numbers have their schema type, and an
+    empty optional value is left out.
+    """
     if name == "sys.ask_missing_info" and isinstance(arguments.get("params"), list):
         arguments = {**arguments, "params": sorted(str(p) for p in arguments["params"])}
-    return arguments
+    props = ((catalog or {}).get(name, {}).get("parameters") or {}).get("properties") or {}
+    out = {}
+    for key, value in arguments.items():
+        if value in (None, "", [], {}):
+            continue
+        spec = props.get(key, {})
+        if spec.get("type") == "integer" and isinstance(value, str) and re.fullmatch(r"-?\d+", value):
+            value = int(value)
+        elif spec.get("type") == "string" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = str(value)
+        if isinstance(value, str) and (spec.get("format") == "date-time" or "ISO-8601" in (spec.get("description") or "")):
+            match = _DATETIME.match(value)
+            if match:
+                value = f"{match.group(1)}{match.group(2) or ':00'}{match.group(3) or '+07:00'}"
+        out[key] = value
+    return out
+
+
+def unseen_reference(name: str, arguments: dict, catalog: dict, context: str):
+    """An ID argument nothing has shown so far (gold: 1 case in 1,278). Such a call would do nothing but cost precision."""
+    props = ((catalog or {}).get(name, {}).get("parameters") or {}).get("properties") or {}
+    for key, value in arguments.items():
+        if props.get(key, {}).get("x-ref") and isinstance(value, str) and value not in context:
+            return key, value
+    return None
 
 
 class Generator:
@@ -75,12 +104,14 @@ class Generator:
         return generated, cache, fed
 
 
-def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False) -> dict:
+def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False,
+              catalog: dict = None) -> dict:
     """Calls ``env`` until the model stops. env.validate is free, so a rejected call never reaches the call log."""
     stats = {"steps": 0, "repairs": 0, "max_prompt_tokens": 0, "stop": "done", "gen_tokens": 0, "turns": []}
     ids = gen.encode(prompt + (prompts.THINK_OPEN if denoise else prompts.GEN_PREFIX))
     cache, fed = None, 0
     seen_calls = set()
+    context = prompt
     while stats["steps"] < max_steps:
         if time.monotonic() > deadline:
             stats["stop"] = "budget"
@@ -100,14 +131,16 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
         if parsed is None:
             break
         name, arguments = parsed
-        arguments = tidy(name, arguments)
+        arguments = tidy(name, arguments, catalog)
         check = env.validate(name, arguments)
-        if not check["ok"]:
+        unseen = unseen_reference(name, arguments, catalog, context) if check["ok"] else None
+        if not check["ok"] or unseen:
             stats["repairs"] += 1
             if stats["repairs"] > repairs:
                 stats["stop"] = "invalid"
                 break
-            result = {"ok": False, "error": check["error"]}
+            error = check["error"] if not check["ok"] else f"{unseen[0]}={unseen[1]} chưa có trong kết quả nào, hãy gọi tool đọc trước"
+            result = {"ok": False, "error": error}
         else:
             key = (name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
             if key in seen_calls:  # the same call twice is a loop, and it would only cost precision
@@ -116,7 +149,12 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
             seen_calls.add(key)
             result = env.call(name, arguments)
             stats["steps"] += 1
-        ids += gen.encode("\n" + prompts.turn("user", prompts.result_text(result)) + prompts.GEN_PREFIX)
+            if name == "sys.ask_missing_info":  # always the last call in gold: the agent waits for the user
+                stats["stop"] = "asked"
+                break
+        text = prompts.result_text(result)
+        context += text
+        ids += gen.encode("\n" + prompts.turn("user", text) + prompts.GEN_PREFIX)
     else:
         stats["stop"] = "max_steps"
     return stats
@@ -183,7 +221,7 @@ def worker(args) -> None:
             env = tool_env(args.split, item["id"], root=root)  # exactly one per sample
             texts = prompts.gold_transcripts(item) if transcripts is None else transcripts
             stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
-                              denoise=args.denoise)
+                              denoise=args.denoise, catalog=catalog)
             calls, state_hash = env.get_tool_calls(), env.get_state_hash()
             fout.write(json.dumps({"id": item["id"], "tool_calls": calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
             fout.flush()

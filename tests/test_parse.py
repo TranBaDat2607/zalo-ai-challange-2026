@@ -47,6 +47,79 @@ def test_tidy_sorts_missing_info_params():
     assert infer.tidy("a.b", {"params": ["z", "a"]})["params"] == ["z", "a"]
 
 
+def test_tidy_puts_arguments_in_gold_form():
+    infer = _infer()
+    catalog = {"a.b": {"parameters": {"properties": {
+        "when": {"type": "string", "description": "ISO-8601 đầy đủ giây"}, "at": {"type": "string", "format": "date-time"},
+        "n": {"type": "integer"}, "code": {"type": "string"}, "note": {"type": "string"}}}}}
+    out = infer.tidy("a.b", {"when": "2026-11-11T05:30", "at": "2026-11-11T05:30:00+07:00", "n": "5", "code": 12, "note": ""}, catalog)
+    assert out == {"when": "2026-11-11T05:30:00+07:00", "at": "2026-11-11T05:30:00+07:00", "n": 5, "code": "12"}
+
+
+class _ScriptedGen:
+    """Stands in for the model: each generate() returns the next scripted turn, one token per character."""
+    max_new_tokens = 256
+    stop_id = -1
+
+    def __init__(self, turns):
+        self.turns = list(turns)
+        self.tokenizer = self
+
+    def encode(self, text):
+        return [0] * len(text)
+
+    def decode(self, ids, skip_special_tokens=False):
+        return self._last
+
+    def generate(self, ids, cache, fed):
+        self._last = self.turns.pop(0)
+        return [1, self.stop_id], cache, fed
+
+
+class _RecordingEnv:
+    def __init__(self):
+        self.calls = []
+
+    def validate(self, name, arguments):
+        return {"ok": True, "error": None}
+
+    def call(self, name, arguments):
+        self.calls.append(name)
+        return {"ok": True, "items": [{"id": "x_1"}]}
+
+
+def _agent(turns):
+    import time
+    infer = _infer()
+    catalog = {"a.write": {"parameters": {"properties": {"id": {"type": "string", "x-ref": "a.items"}}}}}
+    env = _RecordingEnv()
+    stats = infer.run_agent(_ScriptedGen(turns), env, "prompt", time.monotonic() + 60, 8, catalog=catalog)
+    return env, stats
+
+
+def _call(name, **arguments):
+    import json
+    return "<tool_call>\n" + json.dumps({"name": name, "arguments": arguments}) + "\n</tool_call>"
+
+
+def test_agent_blocks_an_id_nothing_has_shown():
+    env, stats = _agent([_call("a.write", id="x_9"), _call("a.read"), _call("a.write", id="x_1"), "Xong."])
+    assert env.calls == ["a.read", "a.write"]
+    assert stats["repairs"] == 1 and stats["stop"] == "done"
+
+
+def test_agent_stops_after_asking_for_missing_info():
+    env, stats = _agent([_call("sys.ask_missing_info", tool_name="a.write", params=["id"]), _call("a.read")])
+    assert env.calls == ["sys.ask_missing_info"]
+    assert stats["stop"] == "asked"
+
+
+def test_agent_stops_on_a_repeated_call():
+    env, stats = _agent([_call("a.read"), _call("a.read"), "Xong."])
+    assert env.calls == ["a.read"]
+    assert stats["stop"] == "repeat"
+
+
 def test_tool_line_is_compact_and_keeps_requirements():
     prompts = _load("prompts")
     tool = {"name": "sms.send", "description": "Gửi SMS", "parameters": {
