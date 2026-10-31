@@ -93,3 +93,8 @@ The latest entry is at the bottom of each section.
   that also transcribes public test, and one PhoWhisper-large fold for comparison.
 - `exp6`, LLM stage: training on simulated ASR errors (confusions from the benchmark at half rate, 11.5 % WER), plus 564 synthetic
   conversations for the apps train lacks, with and without a first turn that restates the request.
+- `exp5` also failed at first: without gradient checkpointing, long batches run out of memory, and a failed backward pass left its graph
+  alive, so every later batch failed too. Both are fixed, and `exp7` replaces `exp5`. The fast path runs at about 1 s/step before checkpointing, against 5.3 s/step on the old path.
+- New safety rules in the agent loop, from regularities in gold: `sys.ask_missing_info` is always the last call (217 of 217), so the agent stops
+  right after it; an ID argument must already have appeared in earlier context (true for 1,277 of 1,278 gold calls); date-times always use `YYYY-MM-DDTHH:MM:SS+07:00`.
+- Prepared but not yet tested: `src/lifemate/solve.py` (the offline solution) and `docker/`. The organisers' Docker guidelines are not out yet.
