@@ -130,6 +130,12 @@ def load_transcripts(path: str) -> dict:
     if "," in path:
         parts = [load_transcripts(p) for p in path.split(",")]
         return {audio: merge_readings([part.get(audio, "") for part in parts]) for audio in parts[0]}
+    if path.startswith("auto:"):  # a file from an attached kernel, wherever Kaggle mounted it
+        name = path[len("auto:"):]
+        for d, _, files in os.walk("/kaggle/input"):
+            if name in files:
+                return load_transcripts(os.path.join(d, name))
+        raise FileNotFoundError(f"{name} not found under /kaggle/input")
     p = Path(path)
     files = sorted(p.rglob("*.json")) if p.is_dir() else [p]
     out = {}
