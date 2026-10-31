@@ -77,6 +77,8 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     elif args.freeze_encoder:
         for p in base.get_encoder().parameters():
             p.requires_grad_(False)
+    if args.checkpointing:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.to("cuda")
     params = [p for p in model.parameters() if p.requires_grad]
     print(tag, "trainable", sum(p.numel() for p in params), flush=True)
@@ -136,9 +138,16 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
             lr = args.lr * min(1.0, (step + 1) / warmup) * max(0.05, 1 - step / total)
             for g in optim.param_groups:
                 g["lr"] = lr
-            with torch.autocast("cuda", dtype=torch.float16):
-                loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda")).loss
-            scaler.scale(loss).backward()
+            try:
+                with torch.autocast("cuda", dtype=torch.float16):
+                    loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda")).loss
+                scaler.scale(loss).backward()
+            except torch.cuda.OutOfMemoryError:  # one very long batch must not cost the whole run
+                print(json.dumps({"tag": tag, "skipped_batch_frames": feats.shape[-1]}), flush=True)
+                optim.zero_grad(set_to_none=True)
+                torch.cuda.empty_cache()
+                step += 1
+                continue
             scaler.unscale_(optim)
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             scaler.step(optim)
@@ -186,6 +195,7 @@ def main(argv=None) -> None:
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--freeze-encoder", action="store_true", help="without LoRA: train the decoder only, which fits a T4")
+    ap.add_argument("--checkpointing", action="store_true", help="slower, but fits PhoWhisper-large on a T4")
     ap.add_argument("--spec-augment", type=float, default=0.05)
     ap.add_argument("--max-hours", type=float, default=3.0)
     ap.add_argument("--seed", type=int, default=2026)
