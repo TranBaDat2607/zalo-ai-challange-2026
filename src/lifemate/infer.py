@@ -247,9 +247,13 @@ def main(argv=None) -> None:
     ap.add_argument("--shards", type=int, default=1)
     args, _ = ap.parse_known_args(argv)
     Path(args.out).mkdir(parents=True, exist_ok=True)
-    if args.adapter == "auto":
-        args.adapter = next((str(d) for d in data.walk_input("adapter_config.json")), None)
-        print("adapter:", args.adapter, flush=True)
+    if args.adapter and args.adapter.startswith("auto"):  # "auto:fold_dn" picks the adapter whose path contains that run name
+        wanted = args.adapter[5:]
+        found = [str(d) for d in data.walk_input("adapter_config.json") if not wanted or f"/{wanted}/" in str(d) + "/"]
+        print("adapters found:", found, flush=True)
+        if not found:
+            raise SystemExit(f"no adapter matches {args.adapter}")
+        args.adapter = found[0]
     if args.shard >= 0:
         worker(args)
         if args.shards == 1:
