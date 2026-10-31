@@ -9,6 +9,7 @@ import argparse
 import json
 import math
 import random
+import resource
 import time
 from pathlib import Path
 
@@ -67,6 +68,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--noisy-only", action="store_true", help="with --transcripts: skip the variant with gold transcripts")
     ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
     ap.add_argument("--synth", default=None, help="synthetic conversations: a JSONL file, or 'package' for the bundled one")
+    ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
     args = ap.parse_args(argv)
 
     models.seed_everything(args.seed)
@@ -163,8 +165,11 @@ def main(argv=None) -> dict:
                 print(json.dumps({"epoch": round(seen / len(encoded), 3), "step": step, "of": total_steps,
                                   "loss": round(running / (args.grad_accum * (20 if step % 20 == 0 else 1)), 4),
                                   "lr": round(lr_at(step), 7), "elapsed_min": round((time.monotonic() - started) / 60, 1),
-                                  "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None}), flush=True)
+                                  "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
+                                  "rss_gb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 1)}), flush=True)
                 running = 0.0
+            if step % args.save_every == 0:  # a killed process must not lose hours of training
+                model.save_pretrained(out / "adapter")
             if step >= total_steps or time.monotonic() > deadline:
                 done = True
                 break

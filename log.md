@@ -107,3 +107,6 @@ The latest entry is at the bottom of each section.
 | PhoWhisper-large | 4 | 32.4 % | **7.38 %** | about 80 min |
 
 Untuned on full 30 s input these were 27.7 % and 25.3 %, so fine-tuning cut the error rate by about 70 %. Medium was still improving when its learning rate ran out. Large gains only 0.67 points for twice the parameters.
+- 04:30: the `exp6` variant with the correction turn was killed with SIGKILL at step 260 of 517, which points to the host running out of RAM rather than
+  a GPU problem. Unproven suspect: `flash-linear-attention`. Early timings on untuned-model inference showed no real speed gain from it on a T4
+  (5-8 s per sample either way). Next runs drop it to test this, log RAM, and save the adapter every 100 steps so a kill cannot lose everything.
