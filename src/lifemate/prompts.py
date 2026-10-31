@@ -7,6 +7,9 @@ import json
 from datetime import datetime, timedelta
 
 GEN_PREFIX = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+# With denoising, the first turn opens its think block and first restates what the user really said.
+THINK_OPEN = "<|im_start|>assistant\n<think>\n"
+THINK_CLOSE = "\n</think>\n\n"
 END = "<|im_end|>\n"
 DONE = "Xong."
 _WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
@@ -156,3 +159,25 @@ def step_text(name: str, arguments: dict, result: dict) -> str:
 def gold_transcripts(item: dict) -> dict:
     turns = {t["audio"]: t["audio_text"] for t in item["history"] if t["role"] == "user"}
     return {**turns, item["audio"]: item["audio_text"]}
+
+
+def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False) -> tuple:
+    """(ids, labels) of a gold conversation, built segment by segment exactly as the agent loop feeds it.
+
+    ``tok`` maps text to token ids. Only assistant turns of the latest request carry labels.
+    """
+    ids = tok(prompt_text(item, transcripts, catalog) + (THINK_OPEN if denoise else GEN_PREFIX))
+    labels = [-100] * len(ids)
+    lead = (item["audio_text"] + THINK_CLOSE) if denoise else ""
+    for call, result in zip(item["label"]["tool_calls"], item["label"]["tool_results"]):
+        target = tok(lead + call_text(call["name"], call["arguments"]) + "<|im_end|>")
+        lead = ""
+        ids += target
+        labels += target
+        context = tok("\n" + turn("user", result_text(result)) + GEN_PREFIX)
+        ids += context
+        labels += [-100] * len(context)
+    target = tok(lead + DONE + "<|im_end|>")
+    ids += target
+    labels += target
+    return ids, labels

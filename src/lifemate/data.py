@@ -34,6 +34,14 @@ def load_split(split: str, root: Path) -> list:
         return [json.loads(line) for line in f if line.strip()]
 
 
+def id_set(spec: str) -> set:
+    """Sample ids from a JSON file, or 'splits' for the fixed validation split (random part plus held-out apps)."""
+    if spec == "splits":
+        splits = json.loads((Path(__file__).parent / "splits.json").read_text(encoding="utf-8"))
+        return set(splits["random"]) | set(splits["apps"])
+    return set(json.loads(Path(spec).read_text(encoding="utf-8")))
+
+
 def load_catalog(split: str, root: Path) -> dict:
     """Tool specs by name, for every app of the split."""
     with open(root / split / f"{split}_tools_catalog.json", encoding="utf-8") as f:
