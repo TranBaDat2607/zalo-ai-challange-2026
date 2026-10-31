@@ -6,7 +6,8 @@ import numpy as np
 import soundfile as sf
 import torch
 
-TAIL_FRAMES = 100  # one second of silence after the longest clip of a batch, so the decoder sees the speech end
+TAIL_FRAMES = 200  # silence after the longest clip of a batch: with less, some clips never decode an end token
+TOKENS_PER_SECOND = 14  # generous for Vietnamese speech; anything longer is the decoder repeating itself
 
 
 def read_audio(path: str) -> np.ndarray:
@@ -65,23 +66,29 @@ def log_mel(feature_extractor, audio: list) -> torch.Tensor:
     return feats[..., :frames]
 
 
+def token_limits(audio: list) -> list:
+    """Most tokens a clip of this length can honestly need, which stops a decoder stuck repeating itself."""
+    return [int(len(a) / 16000 * TOKENS_PER_SECOND) + 10 for a in audio]
+
+
 @torch.inference_mode()
-def greedy_decode(model, features: torch.Tensor, prompt: list, eos: int, max_new_tokens: int = 220) -> list:
+def greedy_decode(model, features: torch.Tensor, prompt: list, eos: int, limits: list) -> list:
     """Plain greedy loop on the decoder. Whisper's own generate() pads everything back to 30 s."""
     device = features.device
     encoded = model.get_encoder()(features).last_hidden_state
     batch = encoded.shape[0]
     tokens = torch.tensor([prompt] * batch, device=device)
     finished = torch.zeros(batch, dtype=torch.bool, device=device)
+    caps = torch.tensor(limits, device=device)
     out, cache, step = [], None, tokens
     decoder, head = model.get_decoder(), model.proj_out
-    for _ in range(max_new_tokens):
+    for count in range(max(limits)):
         result = decoder(input_ids=step, encoder_hidden_states=encoded, past_key_values=cache, use_cache=True)
         cache = result.past_key_values
         next_id = head(result.last_hidden_state[:, -1]).argmax(-1)
         next_id = next_id.masked_fill(finished, eos)
         out.append(next_id)
-        finished |= next_id == eos
+        finished |= (next_id == eos) | (count + 1 >= caps)
         if finished.all():
             break
         step = next_id[:, None]
@@ -108,9 +115,10 @@ class Whisper:
         audio = [read_audio(p) for p in paths]
         out = [""] * len(paths)
         for index in _batches(audio, batch_size):
-            feats = log_mel(self.processor.feature_extractor, [audio[i] for i in index]).to("cuda", dtype=torch.float16)
+            part = [audio[i] for i in index]
+            feats = log_mel(self.processor.feature_extractor, part).to("cuda", dtype=torch.float16)
             with torch.autocast("cuda", dtype=torch.float16):
-                ids = greedy_decode(self.model, feats, self.prompt, self.eos)
+                ids = greedy_decode(self.model, feats, self.prompt, self.eos, token_limits(part))
             for i, text in zip(index, self.processor.batch_decode(ids, skip_special_tokens=True)):
                 out[i] = text.strip()
         return out
