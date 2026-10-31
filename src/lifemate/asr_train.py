@@ -77,8 +77,10 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     elif args.freeze_encoder:
         for p in base.get_encoder().parameters():
             p.requires_grad_(False)
-    if args.checkpointing:
+    if not args.no_checkpointing:  # without it, a batch of long clips takes more than a T4 has
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        if args.lora_r:
+            model.enable_input_require_grads()
     model.to("cuda")
     params = [p for p in model.parameters() if p.requires_grad]
     print(tag, "trainable", sum(p.numel() for p in params), flush=True)
@@ -106,6 +108,13 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         model.train()
         base.config.use_cache = False
         return 100 * errors / max(words, 1)
+
+    def backward(feats, ids) -> float:
+        """A function, so that the graph of a step that runs out of memory dies with its frame."""
+        with torch.autocast("cuda", dtype=torch.float16):
+            loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda")).loss
+        scaler.scale(loss).backward()
+        return loss.item()
 
     def save(path):
         restore_full_context(base)  # the forward pre-hook shortens the table again on the next batch
@@ -140,10 +149,10 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
             for g in optim.param_groups:
                 g["lr"] = lr
             try:
-                with torch.autocast("cuda", dtype=torch.float16):
-                    loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda")).loss
-                scaler.scale(loss).backward()
+                value = backward(feats, ids)
             except torch.cuda.OutOfMemoryError:  # one very long batch must not cost the whole run
+                value = None
+            if value is None:  # outside the except block: the failed step's graph is gone by now
                 print(json.dumps({"tag": tag, "skipped_batch_frames": feats.shape[-1]}), flush=True)
                 optim.zero_grad(set_to_none=True)
                 torch.cuda.empty_cache()
@@ -154,7 +163,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
             scaler.step(optim)
             scaler.update()
             optim.zero_grad(set_to_none=True)
-            running += loss.item()
+            running += value
             count += 1
             step += 1
             if step % 100 == 0:
@@ -196,7 +205,7 @@ def main(argv=None) -> None:
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--freeze-encoder", action="store_true", help="without LoRA: train the decoder only, which fits a T4")
-    ap.add_argument("--checkpointing", action="store_true", help="slower, but fits PhoWhisper-large on a T4")
+    ap.add_argument("--no-checkpointing", action="store_true")
     ap.add_argument("--spec-augment", type=float, default=0.05)
     ap.add_argument("--max-hours", type=float, default=3.0)
     ap.add_argument("--seed", type=int, default=2026)
