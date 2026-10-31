@@ -3,7 +3,7 @@
     python -m lifemate.jobs --out /kaggle/working --plan '{"0": [["transcribe", "--out", "{out}/asr"]], "1": [...]}'
 
 Each command is a module under lifemate plus its arguments; "{out}" expands to --out. A failing command stops only the
-rest of its own GPU's chain, so one bad experiment does not cost the other GPU's results.
+dependent steps of its own GPU's chain, so one bad experiment does not cost the other GPU's results.
 """
 import argparse
 import json
@@ -18,8 +18,14 @@ from pathlib import Path
 def run_chain(gpu: str, chain: list, out: str, results: dict) -> None:
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
     results[gpu] = []
+    failed = False
     for command in chain:
         module, *args = command
+        independent = module.startswith("?")  # "?module" runs even if an earlier step of the chain failed
+        module = module.lstrip("?")
+        if failed and not independent:
+            print(f"[gpu{gpu}] skip {module}: an earlier step failed", flush=True)
+            continue
         argv = [sys.executable, "-m", f"lifemate.{module}"] + [a.replace("{out}", out) for a in args]
         started = time.monotonic()
         print(f"[gpu{gpu}] start {module} {' '.join(args)}", flush=True)
@@ -27,8 +33,7 @@ def run_chain(gpu: str, chain: list, out: str, results: dict) -> None:
         minutes = round((time.monotonic() - started) / 60, 1)
         print(f"[gpu{gpu}] done {module} exit={code} after {minutes} min", flush=True)
         results[gpu].append({"module": module, "exit": code, "minutes": minutes})
-        if code:
-            break
+        failed = bool(code)
 
 
 def main(argv=None) -> None:
