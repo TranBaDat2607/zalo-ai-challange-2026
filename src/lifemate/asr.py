@@ -6,6 +6,8 @@ import numpy as np
 import soundfile as sf
 import torch
 
+TAIL_FRAMES = 100  # one second of silence after the longest clip of a batch, so the decoder sees the speech end
+
 
 def read_audio(path: str) -> np.ndarray:
     audio, rate = sf.read(path, dtype="float32", always_2d=False)
@@ -23,8 +25,71 @@ def _batches(items: list, size: int):
         yield order[start:start + size]
 
 
+def enable_short_context(model) -> None:
+    """Let the Whisper encoder take mel features shorter than 30 s.
+
+    Clips here average 5 s, and encoding 30 s of padding is most of the cost of a step. The encoder only insists on the
+    full length through a config check and the size of its position table, so both follow the batch length.
+    """
+    encoder = model.get_encoder()
+    if getattr(encoder, "_full_positions", None) is not None:
+        return
+    encoder._full_positions = encoder.embed_positions
+    encoder._full_length = encoder.config.max_source_positions
+
+    def pre_hook(module, args, kwargs):
+        features = args[0] if args else kwargs["input_features"]
+        n = features.shape[-1] // 2
+        if module.embed_positions.num_embeddings != n:
+            full = module._full_positions.weight
+            module.embed_positions = torch.nn.Embedding(n, full.shape[1], _weight=full[:n].detach(), _freeze=True)
+        module.config.max_source_positions = n
+
+    encoder.register_forward_pre_hook(pre_hook, with_kwargs=True)
+
+
+def restore_full_context(model) -> None:
+    """Put the original position table back, so that a saved model is a normal Whisper checkpoint."""
+    encoder = model.get_encoder()
+    encoder.embed_positions = encoder._full_positions
+    encoder.config.max_source_positions = encoder._full_length
+
+
+def log_mel(feature_extractor, audio: list) -> torch.Tensor:
+    """Batch of log-mel features padded to the longest clip plus a short tail, with an even frame count."""
+    tail = np.zeros(TAIL_FRAMES * 160, dtype=np.float32)
+    feats = feature_extractor([np.concatenate([a, tail]) for a in audio], sampling_rate=16000, padding="longest",
+                              truncation=False, return_tensors="pt").input_features
+    frames = min(feats.shape[-1], 3000)
+    frames -= frames % 2
+    return feats[..., :frames]
+
+
+@torch.inference_mode()
+def greedy_decode(model, features: torch.Tensor, prompt: list, eos: int, max_new_tokens: int = 220) -> list:
+    """Plain greedy loop on the decoder. Whisper's own generate() pads everything back to 30 s."""
+    device = features.device
+    encoded = model.get_encoder()(features).last_hidden_state
+    batch = encoded.shape[0]
+    tokens = torch.tensor([prompt] * batch, device=device)
+    finished = torch.zeros(batch, dtype=torch.bool, device=device)
+    out, cache, step = [], None, tokens
+    decoder, head = model.get_decoder(), model.proj_out
+    for _ in range(max_new_tokens):
+        result = decoder(input_ids=step, encoder_hidden_states=encoded, past_key_values=cache, use_cache=True)
+        cache = result.past_key_values
+        next_id = head(result.last_hidden_state[:, -1]).argmax(-1)
+        next_id = next_id.masked_fill(finished, eos)
+        out.append(next_id)
+        finished |= next_id == eos
+        if finished.all():
+            break
+        step = next_id[:, None]
+    return torch.stack(out, dim=1).tolist()
+
+
 class Whisper:
-    """Any Whisper checkpoint, including fine-tuned adapters merged into it."""
+    """Any Whisper checkpoint, optionally with a fine-tuned LoRA adapter merged into it."""
 
     def __init__(self, name: str, adapter: str = None):
         from transformers import AutoProcessor, WhisperForConditionalGeneration
@@ -33,19 +98,19 @@ class Whisper:
         if adapter:
             from peft import PeftModel
             self.model = PeftModel.from_pretrained(self.model, adapter).merge_and_unload()
-        self.model.generation_config.language = "vi"
-        self.model.generation_config.task = "transcribe"
-        self.model.generation_config.forced_decoder_ids = None
-        self.model.generation_config.suppress_tokens = []
+        enable_short_context(self.model)
+        tok = self.processor.tokenizer
+        tok.set_prefix_tokens(language="vi", task="transcribe")
+        self.prompt = tok.prefix_tokens
+        self.eos = tok.eos_token_id
 
-    @torch.inference_mode()
     def transcribe(self, paths: list, batch_size: int = 16) -> list:
         audio = [read_audio(p) for p in paths]
         out = [""] * len(paths)
         for index in _batches(audio, batch_size):
-            feats = self.processor([audio[i] for i in index], sampling_rate=16000, return_tensors="pt")
-            feats = feats.input_features.to("cuda", dtype=torch.float16)
-            ids = self.model.generate(input_features=feats, do_sample=False, num_beams=1, max_new_tokens=220)
+            feats = log_mel(self.processor.feature_extractor, [audio[i] for i in index]).to("cuda", dtype=torch.float16)
+            with torch.autocast("cuda", dtype=torch.float16):
+                ids = greedy_decode(self.model, feats, self.prompt, self.eos)
             for i, text in zip(index, self.processor.batch_decode(ids, skip_special_tokens=True)):
                 out[i] = text.strip()
         return out
