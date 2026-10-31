@@ -14,6 +14,7 @@ from pathlib import Path
 
 import torch
 from peft import LoraConfig, get_peft_model
+from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from . import data, models, prompts
 from .prompts import encode_conversation
@@ -31,15 +32,17 @@ def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> 
     base = model.get_base_model()
     targets = labels[0, 1:]
     positions = (targets != -100).nonzero()[:, 0]
-    hidden = base.model(input_ids=ids, use_cache=False).last_hidden_state[0, positions]
-    leaf = hidden.detach().requires_grad_(True)
-    total = 0.0
-    for start in range(0, len(positions), chunk):
-        logits = base.lm_head(leaf[start:start + chunk])
-        loss = torch.nn.functional.cross_entropy(logits.float(), targets[positions[start:start + chunk]], reduction="sum") / len(positions)
-        scaler.scale(loss * scale).backward()
-        total += loss.item()
-    hidden.backward(gradient=leaf.grad)
+    # The default kernel on a T4 holds a full n x n attention matrix per head; the memory-efficient one does not.
+    with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH]):
+        hidden = base.model(input_ids=ids, use_cache=False).last_hidden_state[0, positions]
+        leaf = hidden.detach().requires_grad_(True)
+        total = 0.0
+        for start in range(0, len(positions), chunk):
+            logits = base.lm_head(leaf[start:start + chunk])
+            loss = torch.nn.functional.cross_entropy(logits.float(), targets[positions[start:start + chunk]], reduction="sum") / len(positions)
+            scaler.scale(loss * scale).backward()
+            total += loss.item()
+        hidden.backward(gradient=leaf.grad)
     return total
 
 
@@ -51,7 +54,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text")
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--max-steps", type=int, default=0)
-    ap.add_argument("--max-seq-len", type=int, default=5200)
+    ap.add_argument("--max-seq-len", type=int, default=4000)
+    ap.add_argument("--longest-first", action="store_true")
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--lora-r", type=int, default=32)
@@ -93,7 +97,8 @@ def main(argv=None) -> dict:
         if noisy is not None:
             variants.append(noisy)
         for texts in variants:
-            ids, labels = encode_conversation(item, texts, catalog, lambda t: tokenizer(t, add_special_tokens=False)["input_ids"], args.denoise)
+            ids, labels = encode_conversation(item, texts, catalog, lambda t: tokenizer(t, add_special_tokens=False)["input_ids"],
+                                              args.denoise, args.max_seq_len)
             if len(ids) <= args.max_seq_len:
                 encoded.append((torch.tensor([ids]), torch.tensor([labels])))
     print(f"encoded {len(encoded)} conversations from {len(items)} samples, longest {max(e[0].shape[1] for e in encoded)}", flush=True)
@@ -113,6 +118,8 @@ def main(argv=None) -> dict:
     done = False
     while not done:
         rng.shuffle(encoded)
+        if args.longest_first:  # smoke runs: reach the memory peak in the first steps
+            encoded.sort(key=lambda e: -e[0].shape[1])
         for ids, labels in encoded:
             with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
                 running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
