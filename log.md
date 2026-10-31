@@ -116,3 +116,6 @@ Untuned on full 30 s input these were 27.7 % and 25.3 %, so fine-tuning cut the 
 Out-of-fold PhoWhisper-medium on all 5,036 train turns: **WER 8.87 %**, 47 % of turns exact, number recall 97.4 %, name recall 86.0 %, foreign-word recall 78.0 %.
 On the same fold, PhoWhisper-large gives 8.08 % against 8.77 % for medium. That gain does not justify its size, so medium stays the ASR.
 Public test transcripts come from a medium model trained on all train samples.
+- 05:40: `exp6` is lost. Its surviving variant ran out of GPU memory on one long sample at minute 210, and that version only saved at the end, so about 5.5 GPU hours
+  produced no adapter. Training now skips a sample that runs out of memory, caps conversations at 3,700 tokens, and saves every 100 steps.
+- Without `flash-linear-attention` the first training step comes after 0.5 min instead of 5.6 min, and RAM is logged from now on.

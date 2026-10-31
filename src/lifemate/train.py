@@ -56,7 +56,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text")
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--max-steps", type=int, default=0)
-    ap.add_argument("--max-seq-len", type=int, default=4000)
+    ap.add_argument("--max-seq-len", type=int, default=3700)
     ap.add_argument("--longest-first", action="store_true")
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--lr", type=float, default=2e-4)
@@ -148,8 +148,15 @@ def main(argv=None) -> dict:
         if args.longest_first:  # smoke runs: reach the memory peak in the first steps
             encoded.sort(key=lambda e: -e[0].shape[1])
         for ids, labels in encoded:
-            with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
-                running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
+            try:
+                with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
+                    running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
+            except torch.cuda.OutOfMemoryError:  # one long sample must not cost hours of training
+                print(json.dumps({"skipped_tokens": ids.shape[1], "step": step}), flush=True)
+                optim.zero_grad(set_to_none=True)
+                torch.cuda.empty_cache()
+                seen -= seen % args.grad_accum  # the partial accumulation is gone
+                continue
             seen += 1
             if seen % args.grad_accum:
                 continue
