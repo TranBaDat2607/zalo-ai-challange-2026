@@ -23,18 +23,34 @@ def paths_of(items: list) -> list:
     return sorted(set(out))
 
 
+def wer_against_gold(items: list, texts: dict) -> float:
+    from .asr_eval import edit_distance, normal_tokens
+    errors, words = 0, 0
+    for item in items:
+        pairs = [(t["audio"], t["audio_text"]) for t in item["history"] if t["role"] == "user" and t.get("audio")]
+        for audio, ref in pairs + [(item["audio"], item["audio_text"])]:
+            if audio in texts:
+                r, h = normal_tokens(ref), normal_tokens(texts[audio])
+                errors += edit_distance(r, h)
+                words += len(r)
+    return 100 * errors / max(words, 1)
+
+
 def worker(args) -> None:
     from . import asr
 
     backend = asr.load_with_adapter(args.model, args.adapter)
     for split in args.splits:
         root = data.find_root(split)
-        audio = paths_of(data.load_split(split, root))[args.shard::args.shards]
+        items = data.load_split(split, root)
+        audio = paths_of(items)[args.shard::args.shards]
         start = time.monotonic()
         texts = backend.transcribe([str(Path(root) / split / p) for p in audio], args.batch_size)
         name = f"{split}.json" if args.shards == 1 else f"{split}.part{args.shard}.json"
         (Path(args.out) / name).write_text(json.dumps(dict(zip(audio, texts)), ensure_ascii=False, indent=0), encoding="utf-8")
         print(f"{split} shard {args.shard}: {len(audio)} clips in {time.monotonic() - start:.0f} s", flush=True)
+        if split == "train":
+            print(f"train WER {wer_against_gold(items, dict(zip(audio, texts))):.2f}", flush=True)
 
 
 def main(argv=None) -> None:
