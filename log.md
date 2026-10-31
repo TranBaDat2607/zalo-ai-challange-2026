@@ -66,3 +66,30 @@ The latest entry is at the bottom of each section.
 | # | Date | File | Public score | Notes |
 |---|---|---|---|---|
 | 1 | 31 Oct 23:51 | outputs/empty2 | 5.99 | No tool calls. Tests the upload flow; about 6 % of public samples are out of scope. |
+
+### 1 Nov, early morning: parameter budget, and speeding everything up
+
+- Parameter limit: 6B in total, 5B for the LLM, and the rules do not say how parameters are counted. Qwen3.5-4B is a 4.66B
+  checkpoint, of which the agent loads the 4.21B text part. PhoWhisper-large (1.54B) totals 5.75B with the text part but 6.20B
+  with the full checkpoint. PhoWhisper-medium (0.76B) is under the limit either way, so it is the default ASR. Large has to earn
+  its place with a clear gain, and would need a text-only LLM in the Docker image.
+- ASR fine-tuning is the biggest win so far. PhoWhisper-medium with a LoRA on 3/4 of the train samples, measured on the other 1/4:
+  27.7 % WER untuned, 12.76 % after one epoch, 11.0 % after two. Sentence styles repeat between folds, so this may be optimistic for new apps.
+- Whisper always encodes 30 s of audio, but clips average 5 s. The encoder now takes only the clip length, which should make
+  ASR training and inference several times faster.
+- LLM training measured 11 s per conversation, too slow for one run to finish. Changes: system prompt cut from 608 to 283 tokens,
+  shorter calendar and tool descriptions, unrelated apps randomly dropped from training prompts (mean 2,054 tokens, down from
+  2,880), and history tool calls now count as training targets when their arguments match final-turn habits (80 % more target tokens).
+- `exp3` was cancelled because it could not finish inside its time limit. `exp4` replaces it.
+- The short Whisper input looked broken at first, with train WER 100.17 and no speed gain. A CPU comparison on Kaggle showed that the
+  decoder was fine and that the same clips came out correctly. The real cause: with only 1 s of silence after the speech, some clips never decode an end
+  token and repeat until the token limit, and those insertions blow up WER. Fixed with a 2 s tail and a per-clip token cap.
+- `exp2` (old slow path) reached 10.77 % WER on PhoWhisper-medium at epoch 3 and was then cancelled, along with `exp4` (which would have
+  trained on the broken transcripts). Thanks to the user's rule, cancelling through Chrome saved quota both times.
+
+### 1 Nov, 02:10: runs in progress
+
+- `exp5`, ASR stage on the fast code: three PhoWhisper-medium folds for honest out-of-fold transcripts, one all-data medium model
+  that also transcribes public test, and one PhoWhisper-large fold for comparison.
+- `exp6`, LLM stage: training on simulated ASR errors (confusions from the benchmark at half rate, 11.5 % WER), plus 564 synthetic
+  conversations for the apps train lacks, with and without a first turn that restates the request.
