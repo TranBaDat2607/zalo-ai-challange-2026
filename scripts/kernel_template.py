@@ -4,6 +4,7 @@ attached private dataset: find it under /kaggle/input and run the configured mod
 that wants them starts one process per GPU."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -29,7 +30,8 @@ def find_code():
 env = {**os.environ, "PYTHONPATH": find_code(), "TOKENIZERS_PARALLELISM": "false",
        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
 os.environ.update(env)
-subprocess.run(["nvidia-smi", "-L"])
+if shutil.which("nvidia-smi"):  # absent on CPU kernels
+    subprocess.run(["nvidia-smi", "-L"])
 stamp = os.path.join(env["PYTHONPATH"], "lifemate", "BUILD.txt")
 print("code build:", open(stamp, encoding="utf-8").read().strip() if os.path.exists(stamp) else "unknown", flush=True)
 sys.exit(subprocess.run([sys.executable, "-m", CONFIG["module"], *CONFIG["args"]], env=env).returncode)
