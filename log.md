@@ -98,3 +98,12 @@ The latest entry is at the bottom of each section.
 - New safety rules in the agent loop, from regularities in gold: `sys.ask_missing_info` is always the last call (217 of 217), so the agent stops
   right after it; an ID argument must already have appeared in earlier context (true for 1,277 of 1,278 gold calls); date-times always use `YYYY-MM-DDTHH:MM:SS+07:00`.
 - Prepared but not yet tested: `src/lifemate/solve.py` (the offline solution) and `docker/`. The organisers' Docker guidelines are not out yet.
+
+### 1 Nov, 03:45: ASR fine-tuning results (fold 0 of 3, tested on samples the model never saw)
+
+| Model | LoRA epochs | Untuned WER (short input) | Fine-tuned WER | Time |
+|---|---|---|---|---|
+| PhoWhisper-medium | 5 | 38.9 % | **8.05 %** | about 60 min |
+| PhoWhisper-large | 4 | 32.4 % | **7.38 %** | about 80 min |
+
+Untuned on full 30 s input these were 27.7 % and 25.3 %, so fine-tuning cut the error rate by about 70 %. Medium was still improving when its learning rate ran out. Large gains only 0.67 points for twice the parameters.
