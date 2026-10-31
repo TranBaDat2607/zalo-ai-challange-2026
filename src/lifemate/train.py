@@ -17,6 +17,7 @@ from peft import LoraConfig, get_peft_model
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from . import data, models, prompts
+from .noise import ConfusionNoise
 from .prompts import encode_conversation
 
 # Qwen3.5 mixes full attention (q/k/v/o_proj, every 4th layer) and linear attention (in_proj_*, out_proj); adapt both and the MLP.
@@ -65,6 +66,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--tool-drop", type=float, default=0.0, help="chance that an app the gold calls do not use leaves the tool list")
     ap.add_argument("--noisy-only", action="store_true", help="with --transcripts: skip the variant with gold transcripts")
     ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
+    ap.add_argument("--synth", default=None, help="synthetic conversations: a JSONL file, or 'package' for the bundled one")
     args = ap.parse_args(argv)
 
     models.seed_everything(args.seed)
@@ -97,19 +99,34 @@ def main(argv=None) -> dict:
     encoded = []
     drop_rng = random.Random(args.seed)
     history_ok = prompts.final_call_policy(items) if args.label_history else None
+    tok = lambda t: tokenizer(t, add_special_tokens=False)["input_ids"]  # noqa: E731
+
+    def add(item: dict, texts: dict) -> None:
+        ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok)
+        if len(ids) <= args.max_seq_len:
+            encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+
     for item in items:
-        variants = []
         if noisy is None or not args.noisy_only:
-            variants.append(prompts.gold_transcripts(item))
+            add(item, prompts.gold_transcripts(item))
         if noisy is not None:
-            variants.append(noisy)
-        for texts in variants:
-            ids, labels = encode_conversation(item, texts, catalog, lambda t: tokenizer(t, add_special_tokens=False)["input_ids"],
-                                              args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok)
-            if len(ids) <= args.max_seq_len:
-                encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+            add(item, noisy)
+    real = len(encoded)
+    if args.synth:
+        # Synthetic conversations cover apps train does not have, so the prompts need their tools too.
+        catalog.update(data.load_catalog("public_test", data.find_root("public_test")))
+        path = Path(__file__).parent / "synth_samples.jsonl" if args.synth == "package" else Path(args.synth)
+        synth = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        noise = None
+        if noisy is not None:
+            pairs = [(ref, noisy[audio]) for i in items for audio, ref in prompts.gold_transcripts(i).items() if audio in noisy]
+            noise = ConfusionNoise(pairs)
+            print(f"noise model: WER {noise.wer:.3f}, {len(noise.table)} confused words", flush=True)
+        for item in synth:
+            texts = prompts.gold_transcripts(item)
+            add(item, {a: noise.apply(t, drop_rng) for a, t in texts.items()} if noise else texts)
     sizes = sorted(e[0].shape[1] for e in encoded)
-    print(f"encoded {len(encoded)} conversations from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
+    print(f"encoded {len(encoded)} conversations ({real} real) from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
 
     total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
     warmup = max(10, total_steps // 20)
