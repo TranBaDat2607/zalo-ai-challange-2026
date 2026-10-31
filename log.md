@@ -42,3 +42,27 @@ The latest entry is at the bottom of each section.
 - First training attempt ran out of memory because logits of long turns take gigabytes at a 248k vocabulary. The loss is now
   computed chunk by chunk on detached hidden states.
 - The model silently used a slow Python fallback for its linear-attention layers. Added `flash-linear-attention`.
+- `kernels push` while a run is active does not replace that run; the new version just never starts. The CLI has no stop
+  command either, so every kernel now starts with a smoke test and carries a time limit.
+- Kaggle allows at least two T4x2 sessions at once.
+
+### 31 Oct, night: ASR benchmark on 500 train clips (no fine-tuning)
+
+| Model | Params | WER % | Name recall % | Number recall % | Time for 500 clips |
+|---|---|---|---|---|---|
+| vinai/PhoWhisper-large | 1.54B | 25.3 | 66.8 | 70.2 | 170 s |
+| Qwen/Qwen3-ASR-1.7B-hf | 2.04B | 26.2 | 60.9 | 71.9 | 55 s |
+| vinai/PhoWhisper-medium | 0.76B | 27.7 | 64.4 | 59.6 | 100 s |
+| openai/whisper-large-v3-turbo | 0.81B | 29.4 | 54.9 | 75.4 | 110 s |
+| nvidia parakeet-ctc-0.6b (bf16 conversion) | 0.61B | 31.9 | 51.8 | 66.7 | 22 s |
+| Qwen/Qwen3-ASR-0.6B-hf | 0.78B | 33.1 | 54.9 | 50.9 | 49 s |
+
+- All models are far from their usual 7 % on clean audio. Errors are mostly phonetic ("bật" heard as "vật", "SJC" as "FTC").
+- Models fail on different clips: picking the better of PhoWhisper-large and Qwen3-ASR-1.7B per clip would give 19.7 %.
+- The LLM (text only) has 4.21B parameters, which leaves 1.79B for ASR under the 6B limit. Qwen3-ASR-1.7B therefore does not fit.
+
+### Submissions
+
+| # | Date | File | Public score | Notes |
+|---|---|---|---|---|
+| 1 | 31 Oct 23:51 | outputs/empty2 | 5.99 | No tool calls. Tests the upload flow; about 6 % of public samples are out of scope. |
