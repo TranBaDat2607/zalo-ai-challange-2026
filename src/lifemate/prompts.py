@@ -84,8 +84,8 @@ def tool_line(tool: dict) -> str:
     return line
 
 
-def tool_names(item: dict, catalog: dict) -> list:
-    names = [t for app in item["context"]["installed_apps"].values() for t in app["tools"]]
+def tool_names(item: dict, catalog: dict, drop_apps: frozenset = frozenset()) -> list:
+    names = [t for a, app in item["context"]["installed_apps"].items() if a not in drop_apps for t in app["tools"]]
     names = [n for n in names if n in catalog and n != "sys.ask_missing_info"]
     return names + ["sys.ask_missing_info"]
 
@@ -101,7 +101,7 @@ def calendar_hint(now_iso: str) -> str:
     return "; ".join(days)
 
 
-def system_text(item: dict, catalog: dict) -> str:
+def system_text(item: dict, catalog: dict, drop_apps: frozenset = frozenset()) -> str:
     ctx = item["context"]
     profile = ctx.get("user_profile", {})
     now = ctx["current_time"]
@@ -110,7 +110,7 @@ def system_text(item: dict, catalog: dict) -> str:
              f"- Người dùng: {json.dumps(profile, ensure_ascii=False)}"]
     if ctx.get("location"):
         lines.append(f"- Vị trí: {json.dumps(ctx['location'], ensure_ascii=False)}")
-    lines += ["", "Tool (* là bắt buộc):"] + [tool_line(catalog[n]) for n in tool_names(item, catalog)]
+    lines += ["", "Tool (* là bắt buộc):"] + [tool_line(catalog[n]) for n in tool_names(item, catalog, drop_apps)]
     return "\n".join(lines)
 
 
@@ -145,9 +145,9 @@ def history_text(item: dict, transcripts: dict) -> str:
     return "".join(out)
 
 
-def prompt_text(item: dict, transcripts: dict, catalog: dict) -> str:
+def prompt_text(item: dict, transcripts: dict, catalog: dict, drop_apps: frozenset = frozenset()) -> str:
     """Everything up to and including the latest request; the agent loop generates from here."""
-    return (turn("system", system_text(item, catalog)) + history_text(item, transcripts)
+    return (turn("system", system_text(item, catalog, drop_apps)) + history_text(item, transcripts)
             + turn("user", transcripts[item["audio"]]))
 
 
@@ -161,12 +161,32 @@ def gold_transcripts(item: dict) -> dict:
     return {**turns, item["audio"]: item["audio_text"]}
 
 
-def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False) -> tuple:
+def apps_to_drop(item: dict) -> list:
+    """Installed apps the gold calls never touch, largest first: removing them cannot change the right answer."""
+    used = {c["name"].split(".")[0] for c in item["label"]["tool_calls"]}
+    used |= {c["arguments"].get("tool_name", ".").split(".")[0] for c in item["label"]["tool_calls"] if c["name"] == "sys.ask_missing_info"}
+    apps = item["context"]["installed_apps"]
+    return sorted((a for a in apps if a not in used), key=lambda a: (-len(apps[a]["tools"]), a))
+
+
+def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False, max_len: int = 0) -> tuple:
     """(ids, labels) of a gold conversation, built segment by segment exactly as the agent loop feeds it.
 
-    ``tok`` maps text to token ids. Only assistant turns of the latest request carry labels.
+    ``tok`` maps text to token ids. Only assistant turns of the latest request carry labels. When ``max_len`` is set and
+    the conversation is longer, unrelated apps leave the tool list one at a time, so long samples still train on a T4.
+    An out-of-scope sample keeps its list: dropping apps there could only make the "no tool" answer easier.
     """
-    ids = tok(prompt_text(item, transcripts, catalog) + (THINK_OPEN if denoise else GEN_PREFIX))
+    dropped = frozenset()
+    removable = apps_to_drop(item) if item["label"]["tool_calls"] else []
+    while True:
+        ids, labels = _encode_once(item, transcripts, catalog, tok, denoise, dropped)
+        if not max_len or len(ids) <= max_len or not removable:
+            return ids, labels
+        dropped = dropped | {removable.pop(0)}
+
+
+def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool, dropped: frozenset) -> tuple:
+    ids = tok(prompt_text(item, transcripts, catalog, dropped) + (THINK_OPEN if denoise else GEN_PREFIX))
     labels = [-100] * len(ids)
     lead = (item["audio_text"] + THINK_CLOSE) if denoise else ""
     for call, result in zip(item["label"]["tool_calls"], item["label"]["tool_results"]):

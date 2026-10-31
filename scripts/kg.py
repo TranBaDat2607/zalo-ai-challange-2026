@@ -116,7 +116,8 @@ def cmd_push(args) -> None:
     if not args.no_gpu:
         meta["machine_shape"] = "NvidiaTeslaT4"  # P100 is unsupported by the image's PyTorch
     (folder / "kernel-metadata.json").write_text(json.dumps(meta, indent=1))
-    kaggle("kernels", "push", "-p", str(folder))
+    # The CLI cannot stop a run, so every run carries its own time limit.
+    kaggle("kernels", "push", "-p", str(folder), "-t", str(int(args.hours * 3600)))
     print(f"https://www.kaggle.com/code/{meta['id']}")
 
 
@@ -164,6 +165,7 @@ def main() -> None:
     p.add_argument("--pip", action="append", default=[], help="extra pip requirement")
     p.add_argument("--no-pip", action="store_true", help="skip the transformers/peft/accelerate upgrade")
     p.add_argument("--no-gpu", action="store_true")
+    p.add_argument("--hours", type=float, default=8.0, help="time limit of the run")
     p.add_argument("module_args", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_push)
     for name, fn in (("status", cmd_status), ("wait", cmd_wait), ("collect", cmd_collect)):
