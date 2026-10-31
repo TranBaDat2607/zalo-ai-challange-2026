@@ -30,3 +30,15 @@ The latest entry is at the bottom of each section.
 - Audio averages 4.9 s per turn; one sample holds up to 69 s of audio across its history.
 - Prompt size: the official tool template is too long for a T4, so I wrote a compact one. It is 2,570 tokens on average
   and 5,600 at most including gold steps.
+
+## Experiments
+
+### 31 Oct, evening: infrastructure
+
+- Rewrote the agent loop: a hand-written ChatML prompt, one tool call per turn, KV cache reuse between steps, `env.validate`
+  before every `env.call` so rejected calls never reach the call log, and a stop when the model repeats a call.
+- Validation split (`src/lifemate/splits.json`): 202 random samples plus 184 samples that use six apps held out of training
+  entirely (door_lock, learning, subscriptions, package_tracking, fitness, library). This imitates the unseen apps in public test.
+- First training attempt ran out of memory because logits of long turns take gigabytes at a 248k vocabulary. The loss is now
+  computed chunk by chunk on detached hidden states.
+- The model silently used a slow Python fallback for its linear-attention layers. Added `flash-linear-attention`.
