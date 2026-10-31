@@ -120,7 +120,7 @@ def main(argv=None) -> dict:
         noise = None
         if noisy is not None:
             pairs = [(ref, noisy[audio]) for i in items for audio, ref in prompts.gold_transcripts(i).items() if audio in noisy]
-            noise = ConfusionNoise(pairs)
+            noise = ConfusionNoise.from_pairs(pairs)
             print(f"noise model: WER {noise.wer:.3f}, {len(noise.table)} confused words", flush=True)
         for item in synth:
             texts = prompts.gold_transcripts(item)
