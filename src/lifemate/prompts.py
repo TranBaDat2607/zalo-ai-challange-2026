@@ -130,19 +130,27 @@ def turn(role: str, text: str) -> str:
     return f"<|im_start|>{role}\n{text}{END}"
 
 
-def history_text(item: dict, transcripts: dict) -> str:
+def history_segments(item: dict, transcripts: dict) -> list:
+    """(text, call) pieces of the history. ``call`` is set on the text of a tool call the assistant made, which has the
+    same form as a generated turn, so the trainer can also learn from it."""
     out = []
     for t in item["history"]:
         if t["role"] == "user":
-            out.append(turn("user", transcripts[t["audio"]]))
+            out.append((turn("user", transcripts[t["audio"]]), None))
             continue
         calls, results = t.get("tool_calls") or [], t.get("tool_results") or []
         for i, call in enumerate(calls):
-            out.append(turn("assistant", call_text(call["name"], call.get("arguments") or {})))
+            out.append((GEN_PREFIX, None))
+            out.append((call_text(call["name"], call.get("arguments") or {}) + "<|im_end|>", call))
+            out.append(("\n", None))
             if i < len(results):
-                out.append(turn("user", result_text(results[i])))
-        out.append(turn("assistant", t.get("text", "") or DONE))
-    return "".join(out)
+                out.append((turn("user", result_text(results[i])), None))
+        out.append((GEN_PREFIX + (t.get("text", "") or DONE) + END, None))
+    return out
+
+
+def history_text(item: dict, transcripts: dict) -> str:
+    return "".join(text for text, _ in history_segments(item, transcripts))
 
 
 def prompt_text(item: dict, transcripts: dict, catalog: dict, drop_apps: frozenset = frozenset()) -> str:
@@ -169,28 +177,59 @@ def apps_to_drop(item: dict) -> list:
     return sorted((a for a in apps if a not in used), key=lambda a: (-len(apps[a]["tools"]), a))
 
 
+def final_call_policy(items: list):
+    """A predicate for history calls worth learning from.
+
+    History calls often pass filters that final-turn gold avoids, for example smart_home.get_status with a room. A call
+    only teaches the right habit if its set of arguments is also common for that tool in final-turn gold.
+    """
+    seen = {}
+    for item in items:
+        for call in item["label"]["tool_calls"]:
+            keys = tuple(sorted(call["arguments"]))
+            seen.setdefault(call["name"], {})
+            seen[call["name"]][keys] = seen[call["name"]].get(keys, 0) + 1
+
+    def ok(call: dict) -> bool:
+        counts = seen.get(call["name"])
+        if not counts or sum(counts.values()) < 5:
+            return True
+        return counts.get(tuple(sorted(call.get("arguments") or {})), 0) / sum(counts.values()) >= 0.1
+
+    return ok
+
+
 def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False, max_len: int = 0,
-                        drop_prob: float = 0.0, rng=None) -> tuple:
+                        drop_prob: float = 0.0, rng=None, history_ok=None) -> tuple:
     """(ids, labels) of a gold conversation, built segment by segment exactly as the agent loop feeds it.
 
-    ``tok`` maps text to token ids. Only assistant turns of the latest request carry labels. Unrelated apps leave the
-    tool list with probability ``drop_prob``, which makes training steps cheaper, and then one at a time while the
-    conversation is longer than ``max_len``, so long samples still train on a T4. An out-of-scope sample keeps its list:
-    dropping apps there could only make the "no tool" answer easier.
+    ``tok`` maps text to token ids. Labels fall on the assistant turns of the latest request, and on history tool calls
+    that ``history_ok`` accepts. Unrelated apps leave the tool list with probability ``drop_prob``, which makes training
+    steps cheaper, and then one at a time while the conversation is longer than ``max_len``, so long samples still train
+    on a T4. An out-of-scope sample keeps its list: dropping apps there could only make the "no tool" answer easier.
     """
     removable = apps_to_drop(item) if item["label"]["tool_calls"] else []
     dropped = frozenset(a for a in removable if drop_prob and rng.random() < drop_prob)
     removable = [a for a in removable if a not in dropped]
     while True:
-        ids, labels = _encode_once(item, transcripts, catalog, tok, denoise, dropped)
+        ids, labels = _encode_once(item, transcripts, catalog, tok, denoise, dropped, history_ok)
         if not max_len or len(ids) <= max_len or not removable:
             return ids, labels
         dropped = dropped | {removable.pop(0)}
 
 
-def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool, dropped: frozenset) -> tuple:
-    ids = tok(prompt_text(item, transcripts, catalog, dropped) + (THINK_OPEN if denoise else GEN_PREFIX))
-    labels = [-100] * len(ids)
+def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool, dropped: frozenset, history_ok) -> tuple:
+    ids, labels = [], []
+
+    def add(text: str, train: bool = False) -> None:
+        part = tok(text)
+        ids.extend(part)
+        labels.extend(part if train else [-100] * len(part))
+
+    add(turn("system", system_text(item, catalog, dropped)))
+    for text, call in history_segments(item, transcripts):
+        add(text, call is not None and history_ok is not None and history_ok(call))
+    add(turn("user", transcripts[item["audio"]]) + (THINK_OPEN if denoise else GEN_PREFIX))
     lead = (item["audio_text"] + THINK_CLOSE) if denoise else ""
     for call, result in zip(item["label"]["tool_calls"], item["label"]["tool_results"]):
         target = tok(lead + call_text(call["name"], call["arguments"]) + "<|im_end|>")
