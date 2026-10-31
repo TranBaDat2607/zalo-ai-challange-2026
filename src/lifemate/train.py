@@ -64,6 +64,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--denoise", action="store_true", help="the first turn restates the request before calling tools")
     ap.add_argument("--tool-drop", type=float, default=0.0, help="chance that an app the gold calls do not use leaves the tool list")
     ap.add_argument("--noisy-only", action="store_true", help="with --transcripts: skip the variant with gold transcripts")
+    ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
     args = ap.parse_args(argv)
 
     models.seed_everything(args.seed)
@@ -95,6 +96,7 @@ def main(argv=None) -> dict:
 
     encoded = []
     drop_rng = random.Random(args.seed)
+    history_ok = prompts.final_call_policy(items) if args.label_history else None
     for item in items:
         variants = []
         if noisy is None or not args.noisy_only:
@@ -103,7 +105,7 @@ def main(argv=None) -> dict:
             variants.append(noisy)
         for texts in variants:
             ids, labels = encode_conversation(item, texts, catalog, lambda t: tokenizer(t, add_special_tokens=False)["input_ids"],
-                                              args.denoise, args.max_seq_len, args.tool_drop, drop_rng)
+                                              args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok)
             if len(ids) <= args.max_seq_len:
                 encoded.append((torch.tensor([ids]), torch.tensor([labels])))
     sizes = sorted(e[0].shape[1] for e in encoded)
