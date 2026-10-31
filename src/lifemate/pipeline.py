@@ -15,6 +15,8 @@ from . import data
 
 
 def asr_file(asr_dir: str, split: str) -> str:
+    if asr_dir == "gold":
+        return "gold"
     if asr_dir in (None, "auto"):
         for d in data.walk_input(f"{split}.json"):
             return str(d / f"{split}.json")
@@ -36,10 +38,12 @@ def main(argv=None) -> None:
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--lora-r", type=int, default=32)
+    ap.add_argument("--denoise", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="smoke runs: samples per inference")
     ap.add_argument("--max-steps", type=int, default=0, help="smoke runs: optimizer steps")
     ap.add_argument("--skip-full", action="store_true")
     ap.add_argument("--skip-fold", action="store_true")
+    ap.add_argument("--baseline", action="store_true", help="run the untuned model on the holdout on GPU 1 instead of the full model")
     args = ap.parse_args(argv)
 
     out = Path(args.out)
@@ -47,12 +51,18 @@ def main(argv=None) -> None:
     splits = json.loads((Path(__file__).parent / "splits.json").read_text(encoding="utf-8"))
     holdout = out / "holdout_ids.json"
     holdout.write_text(json.dumps(splits["random"] + splits["apps"]))
-    train_asr, public_asr = asr_file(args.asr_dir, "train"), asr_file(args.asr_dir, "public_test")
+    train_asr = asr_file(args.asr_dir, "train")
+    public_asr = None if args.asr_dir == "gold" else asr_file(args.asr_dir, "public_test")
     py = sys.executable
-    common = ["--epochs", str(args.epochs), "--lr", str(args.lr), "--lora-r", str(args.lora_r), "--transcripts", train_asr]
+    common = ["--epochs", str(args.epochs), "--lr", str(args.lr), "--lora-r", str(args.lora_r)]
+    if train_asr != "gold":
+        common += ["--transcripts", train_asr]
     if args.max_steps:
         common += ["--max-steps", str(args.max_steps)]
     limit = ["--limit", str(args.limit)] if args.limit else []
+    if args.denoise:
+        common.append("--denoise")
+        limit.append("--denoise")
 
     procs = []
     if not args.skip_fold:
@@ -61,7 +71,12 @@ def main(argv=None) -> None:
             [py, "-m", "lifemate.infer", "--split", "train", "--out", str(out / "fold_eval"), "--adapter", str(out / "fold" / "adapter"),
              "--transcripts", train_asr, "--ids-file", str(holdout), "--shard", "0", "--shards", "1", *limit],
         ], 0, out / "fold.log"))
-    if not args.skip_full:
+    if args.baseline:
+        procs.append(run([
+            [py, "-m", "lifemate.infer", "--split", "train", "--out", str(out / "base_eval"), "--transcripts", train_asr,
+             "--ids-file", str(holdout), "--shard", "0", "--shards", "1", *limit],
+        ], 1, out / "base.log"))
+    elif not args.skip_full:
         procs.append(run([
             [py, "-m", "lifemate.train", "--out", str(out / "full"), *common],
             [py, "-m", "lifemate.infer", "--split", "public_test", "--out", str(out / "public"), "--adapter", str(out / "full" / "adapter"),

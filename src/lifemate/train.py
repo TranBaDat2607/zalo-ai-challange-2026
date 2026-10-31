@@ -43,12 +43,25 @@ def encode(item: dict, transcripts: dict, catalog: dict, tokenizer, max_len: int
     return torch.tensor([ids]), torch.tensor([labels])
 
 
-def assistant_loss(model, ids, labels):
-    """Logits only where there are labels: a full sequence costs gigabytes at this vocabulary size, too much for a T4."""
+def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> float:
+    """Backpropagates the assistant-turn loss and returns its value.
+
+    The head is frozen and the vocabulary has 248k entries, so logits of a long turn alone would take gigabytes. The loss
+    is therefore computed chunk by chunk on detached hidden states, and the summed gradient then goes through the network.
+    """
+    base = model.get_base_model()
     targets = labels[0, 1:]
     positions = (targets != -100).nonzero()[:, 0]
-    logits = model(input_ids=ids, logits_to_keep=positions, use_cache=False).logits
-    return torch.nn.functional.cross_entropy(logits[0].float(), targets[positions])
+    hidden = base.model(input_ids=ids, use_cache=False).last_hidden_state[0, positions]
+    leaf = hidden.detach().requires_grad_(True)
+    total = 0.0
+    for start in range(0, len(positions), chunk):
+        logits = base.lm_head(leaf[start:start + chunk])
+        loss = torch.nn.functional.cross_entropy(logits.float(), targets[positions[start:start + chunk]], reduction="sum") / len(positions)
+        scaler.scale(loss * scale).backward()
+        total += loss.item()
+    hidden.backward(gradient=leaf.grad)
+    return total
 
 
 def main(argv=None) -> dict:
@@ -59,12 +72,13 @@ def main(argv=None) -> dict:
     ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text")
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--max-steps", type=int, default=0)
-    ap.add_argument("--max-seq-len", type=int, default=6500)
+    ap.add_argument("--max-seq-len", type=int, default=5200)
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--max-hours", type=float, default=8.0)
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--denoise", action="store_true", help="the first turn restates the request before calling tools")
     args = ap.parse_args(argv)
 
     models.seed_everything(args.seed)
@@ -100,7 +114,7 @@ def main(argv=None) -> dict:
         if noisy is not None:
             variants.append(noisy)
         for texts in variants:
-            enc = encode(item, texts, catalog, tokenizer, args.max_seq_len)
+            enc = encode(item, texts, catalog, tokenizer, args.max_seq_len, args.denoise)
             if enc is not None:
                 encoded.append(enc)
     print(f"encoded {len(encoded)} conversations from {len(items)} samples, longest {max(e[0].shape[1] for e in encoded)}", flush=True)
@@ -122,9 +136,7 @@ def main(argv=None) -> dict:
         rng.shuffle(encoded)
         for ids, labels in encoded:
             with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
-                loss = assistant_loss(model, ids.to(device), labels.to(device))
-            scaler.scale(loss / args.grad_accum).backward()
-            running += loss.item()
+                running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
             seen += 1
             if seen % args.grad_accum:
                 continue
