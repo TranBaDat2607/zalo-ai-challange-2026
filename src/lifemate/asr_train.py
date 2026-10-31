@@ -62,7 +62,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     model.to("cuda")
     params = [p for p in model.parameters() if p.requires_grad]
     print(tag, "trainable", sum(p.numel() for p in params), flush=True)
-    optim = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0)
+    optim = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0, foreach=False)
     scaler = torch.amp.GradScaler("cuda")
 
     tokenizer = processor.tokenizer
