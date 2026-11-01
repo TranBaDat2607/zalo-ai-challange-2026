@@ -6,6 +6,8 @@ Each sample is rendered with noisy ASR transcripts (when given) and with gold tr
 request behind the errors. Loss only falls on the assistant turns of the latest request.
 """
 import argparse
+import ctypes
+import gc
 import json
 import math
 import random
@@ -21,6 +23,7 @@ from . import data, models, prompts
 from .noise import ConfusionNoise
 from .prompts import encode_conversation
 
+_LIBC = ctypes.CDLL("libc.so.6")
 # Qwen3.5 mixes full attention (q/k/v/o_proj, every 4th layer) and linear attention (in_proj_*, out_proj); adapt both and the MLP.
 _TARGETS = r"^(?!.*(visual|vision)).*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$"
 
@@ -177,6 +180,9 @@ def main(argv=None) -> dict:
                 running = 0.0
             if step % args.save_every == 0:  # a killed process must not lose hours of training
                 model.save_pretrained(out / "adapter")
+            if step % 20 == 0:  # RAM creeps up over a run and two runs share one host, so hand freed pages back
+                gc.collect()
+                _LIBC.malloc_trim(0)
             if step >= total_steps or time.monotonic() > deadline:
                 done = True
                 break
