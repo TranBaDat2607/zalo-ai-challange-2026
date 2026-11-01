@@ -1,0 +1,160 @@
+ID: q_0a3308eb76bb | AsOf: 2026-06-10 | Handler: h_metric
+  Q: Hom qua tiem ban dc may don?
+  Ans: {'id': 'q_0a3308eb76bb', 'type': 'number', 'answer': 10}
+
+ID: q_1040545087b6 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Thang nay tien thu may cu tru vao don cong lai la bao nhieu?
+  Ans: {'id': 'q_1040545087b6', 'type': 'number', 'answer': 55500000}
+
+ID: q_12712b3cc328 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Xiaomi Redmi Note 14 th này bán được bnhiu chiếc?
+  Ans: {'id': 'q_12712b3cc328', 'type': 'number', 'answer': 6}
+
+ID: q_30afaf6d51ca | AsOf: 2026-07-31 | Handler: h_maxday
+  Q: Thang 11 nam 2025 ngay nao doanh thu cao nhta?
+  Ans: {'id': 'q_30afaf6d51ca', 'type': 'date', 'answer': '2025-11-12'}
+
+ID: q_3176702f9d3e | AsOf: 2026-07-31 | Handler: h_product_rank
+  Q: Tháng 1/26 sp nào bán chạy nhất?
+  Ans: {'id': 'q_3176702f9d3e', 'type': 'string', 'answer': 'Kính cường lực 9D'}
+
+ID: q_358aa8d56087 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Quý 4/2025 tiệm bán được bao nhiêu đơn vậy?
+  Ans: {'id': 'q_358aa8d56087', 'type': 'number', 'answer': 771}
+
+ID: q_3766bf6cf1c6 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Q1/2026 tiem co tat ca bao nhieu don?
+  Ans: {'id': 'q_3766bf6cf1c6', 'type': 'number', 'answer': 842}
+
+ID: q_3ef55d803554 | AsOf: 2025-11-07 | Handler: h_metric
+  Q: Số đh hqua?
+  Ans: {'id': 'q_3ef55d803554', 'type': 'number', 'answer': 5}
+
+ID: q_4e7e3bde5a15 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Cho em xin tỗng doanh thu quý 3/2025 cũa cửa hàng ạ.
+  Ans: {'id': 'q_4e7e3bde5a15', 'type': 'number', 'answer': 3195242500}
+
+ID: q_51621c1657c5 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: 3-2026 nhom may moi ban duoc bnhiu tien the?
+  Ans: {'id': 'q_51621c1657c5', 'type': 'number', 'answer': 1074473000}
+
+ID: q_5bfa542cd172 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: 6-2025 tổng tiền khách phải trả là bnhiu nhỉ?
+  Ans: {'id': 'q_5bfa542cd172', 'type': 'number', 'answer': 871448000}
+
+ID: q_622165f81458 | AsOf: 2025-09-27 | Handler: h_metric
+  Q: Hôm nay tiệm bán được bao nhiêu đơn rồi nhỉ?
+  Ans: {'id': 'q_622165f81458', 'type': 'number', 'answer': 8}
+
+ID: q_650a53225054 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Tổng tiền thu mua máy cũ của khách 6-2025 là bao nhiêu?
+  Ans: {'id': 'q_650a53225054', 'type': 'number', 'answer': 31100000}
+
+ID: q_69a3f480bb53 | AsOf: 2026-07-28 | Handler: h_metric
+  Q: Hqua dthu bnhiu thế?
+  Ans: {'id': 'q_69a3f480bb53', 'type': 'number', 'answer': 6542000}
+
+ID: q_701bf339bd9e | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Tháng 11 năm 2025 tiền thu máy cũ đã trừ vào các đơn cộng lại được bnhiu?
+  Ans: {'id': 'q_701bf339bd9e', 'type': 'number', 'answer': 49300000}
+
+ID: q_83e204622a9f | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Tháng 7/2026 bán Cốc sạc nhanh 20W Type-C được bao nhiêu tiền?
+  Ans: {'id': 'q_83e204622a9f', 'type': 'number', 'answer': 6825000}
+
+ID: q_8960949c2614 | AsOf: 2025-09-12 | Handler: h_metric
+  Q: Hqua được bnhiu đơn hàng thế?
+  Ans: {'id': 'q_8960949c2614', 'type': 'number', 'answer': 7}
+
+ID: q_8a1878ffe6e6 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: 06/2026 ban dc bnhiu may Samsung Galaxy A56 5G?
+  Ans: {'id': 'q_8a1878ffe6e6', 'type': 'number', 'answer': 6}
+
+ID: q_8cb214a6bdcd | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Tháng 5/2026 báng đượt mấy máy, không kể phụ kiện nha?
+  Ans: {'id': 'q_8cb214a6bdcd', 'type': 'number', 'answer': 94}
+
+ID: q_8db0ee0aa5d1 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Tháng ni khách phãi trả tổng bao nhiêu?
+  Ans: {'id': 'q_8db0ee0aa5d1', 'type': 'number', 'answer': 926729000}
+
+ID: q_97a88c5a5568 | AsOf: 2026-07-31 | Handler: h_subjective
+  Q: Mình đang tính nhập thêm máy cũ, tháng này bán ra được bao nhiêu điện thoại cũ gồi?
+  Ans: {'id': 'q_97a88c5a5568', 'type': 'unanswerable', 'reason': 'subjective'}
+
+ID: q_9ee4a6de0ca1 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Tháng 1/2026 tiệm bán Kệ điện thoại để bàn được bao nhiêu tiền?
+  Ans: {'id': 'q_9ee4a6de0ca1', 'type': 'number', 'answer': 300000}
+
+ID: q_9f4af1e4fecd | AsOf: 2026-07-31 | Handler: h_metric
+  Q: 06/2025 nhóm máy cũ bán được bnhiu tiền?
+  Ans: {'id': 'q_9f4af1e4fecd', 'type': 'number', 'answer': 168700000}
+
+ID: q_a29355405c06 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: 6-2025 tiệm bán được mấy chiếc điện thoại, gộp cả máy mới với máy cũ nhé?
+  Ans: {'id': 'q_a29355405c06', 'type': 'number', 'answer': 23}
+
+ID: q_a652f5fcb0fe | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Điện thoại cũ tháng 6/26 bán ra mấy máy thế?
+  Ans: {'id': 'q_a652f5fcb0fe', 'type': 'number', 'answer': 34}
+
+ID: q_a85371a13fe2 | AsOf: 2026-07-31 | Handler: h_product_rank
+  Q: Th7/2026 mat hang nao ban chay nhat the?
+  Ans: {'id': 'q_a85371a13fe2', 'type': 'string', 'answer': 'Cáp Type-C 1m'}
+
+ID: q_bae86e8e80f2 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Tiền bán 06/2026, nhiêu z?
+  Ans: {'id': 'q_bae86e8e80f2', 'type': 'number', 'answer': 1061632500}
+
+ID: q_c90bed5d2614 | AsOf: 2026-07-31 | Handler: h_maxday
+  Q: Tháng 4/2026 bữa nào tiệm bán được nhiều tiền nhứt?
+  Ans: {'id': 'q_c90bed5d2614', 'type': 'date', 'answer': '2026-04-02'}
+
+ID: q_c9afaa1f4f9e | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Tháng 10 năm 2025 Thẻ nhớ microSD 64GB bán ra mấy cái?
+  Ans: {'id': 'q_c9afaa1f4f9e', 'type': 'number', 'answer': 92}
+
+ID: q_d622b78573c8 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Tháng này bán được bao nhiêu chiếc iPhone 16 Pro Max?
+  Ans: {'id': 'q_d622b78573c8', 'type': 'number', 'answer': 7}
+
+ID: q_d99e832f3190 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Th7/2025 ban ra tat ca bao nhieu chiec dien thoai, ca may moi lan may cu?
+  Ans: {'id': 'q_d99e832f3190', 'type': 'number', 'answer': 22}
+
+ID: q_df258c67efec | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Th4/2026 ban ra may chiec dien thoai cu?
+  Ans: {'id': 'q_df258c67efec', 'type': 'number', 'answer': 19}
+
+ID: q_e2a2674f8f4d | AsOf: 2026-03-09 | Handler: h_metric
+  Q: Doanh thu hom nay bao nhieu z?
+  Ans: {'id': 'q_e2a2674f8f4d', 'type': 'number', 'answer': 85964500}
+
+ID: q_e53ff8441ef1 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Tiem ban th7/2025 duoc tong cong bao nhieu tien nhi?
+  Ans: {'id': 'q_e53ff8441ef1', 'type': 'number', 'answer': 897850000}
+
+ID: q_e9bb51886662 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Th11/2025 tổng cộng bán đc bnhiu tiền?
+  Ans: {'id': 'q_e9bb51886662', 'type': 'number', 'answer': 1024950500}
+
+ID: q_ed841139ac0a | AsOf: 2026-06-18 | Handler: h_metric
+  Q: Bữa ni tiệm bán được bao nhiêu tiền rồi?
+  Ans: {'id': 'q_ed841139ac0a', 'type': 'number', 'answer': 29100500}
+
+ID: q_edce3c50d4f7 | AsOf: 2026-07-31 | Handler: h_phone
+  Q: Khách phải trả hết bao nhiêu tiền trong 12-2025 vậy?
+  Ans: {'id': 'q_edce3c50d4f7', 'type': 'number', 'answer': 1260328000}
+
+ID: q_ee860111a8df | AsOf: 2026-04-10 | Handler: h_metric
+  Q: Hôm qua cửa hàng mình doanh thu được bao nhiêu nhỉ?
+  Ans: {'id': 'q_ee860111a8df', 'type': 'number', 'answer': 7000000}
+
+ID: q_f0c8b2fbb77f | AsOf: 2026-01-12 | Handler: h_metric
+  Q: Hom qua tiem ban duoc bao nhieu tien?
+  Ans: {'id': 'q_f0c8b2fbb77f', 'type': 'number', 'answer': 42609000}
+
+ID: q_f1772e835811 | AsOf: 2026-07-31 | Handler: h_metric
+  Q: Nhóm phụ kiện 9/2025 bán được nhiêu tiền rứa?
+  Ans: {'id': 'q_f1772e835811', 'type': 'number', 'answer': 65110500}
+

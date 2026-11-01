@@ -1,0 +1,240 @@
+"""Fine-tune the LLM with LoRA on gold tool-call conversations.
+
+    python -m lifemate.train --out outputs/train --holdout-file ids.json --epochs 2
+
+Each sample is rendered with noisy ASR transcripts (when given) and with gold transcripts, so the model learns the
+request behind the errors. Loss only falls on the assistant turns of the latest request.
+"""
+import argparse
+import ctypes
+import gc
+import json
+import math
+import os
+import random
+import sys
+import time
+from pathlib import Path
+
+import torch
+from peft import LoraConfig, get_peft_model, set_peft_model_state_dict
+from safetensors.torch import load_file
+from torch.nn.attention import SDPBackend, sdpa_kernel
+
+from . import data, models, prompts
+from .noise import ConfusionNoise
+from .prompts import encode_conversation
+
+_LIBC = ctypes.CDLL("libc.so.6")
+
+
+def rss_gb() -> float:
+    """Current resident memory of this process."""
+    with open("/proc/self/statm", encoding="ascii") as f:
+        return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**30
+
+
+# Qwen3.5 mixes full attention (q/k/v/o_proj, every 4th layer) and linear attention (in_proj_*, out_proj); adapt both and the MLP.
+_TARGETS = r"^(?!.*(visual|vision)).*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$"
+
+
+def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> float:
+    """Backpropagates the assistant-turn loss and returns its value.
+
+    The head is frozen and the vocabulary has 248k entries, so logits of a long turn alone would take gigabytes. The loss
+    is therefore computed chunk by chunk on detached hidden states, and the summed gradient then goes through the network.
+    """
+    base = model.get_base_model()
+    targets = labels[0, 1:]
+    positions = (targets != -100).nonzero()[:, 0]
+    # The default kernel on a T4 holds a full n x n attention matrix per head; the memory-efficient one does not.
+    with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH]):
+        hidden = base.model(input_ids=ids, use_cache=False).last_hidden_state[0, positions]
+        leaf = hidden.detach().requires_grad_(True)
+        total = 0.0
+        for start in range(0, len(positions), chunk):
+            logits = base.lm_head(leaf[start:start + chunk])
+            loss = torch.nn.functional.cross_entropy(logits.float(), targets[positions[start:start + chunk]], reduction="sum") / len(positions)
+            scaler.scale(loss * scale).backward()
+            total += loss.item()
+        hidden.backward(gradient=leaf.grad)
+    return total
+
+
+def main(argv=None) -> dict:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="outputs/train")
+    ap.add_argument("--llm", default=models.DEFAULT_LLM)
+    ap.add_argument("--holdout-file", default=None, help="JSON list of sample ids kept out of training")
+    ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text")
+    ap.add_argument("--epochs", type=float, default=2.0)
+    ap.add_argument("--max-steps", type=int, default=0)
+    ap.add_argument("--max-seq-len", type=int, default=3700)
+    ap.add_argument("--longest-first", action="store_true")
+    ap.add_argument("--grad-accum", type=int, default=4)
+    ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--lora-r", type=int, default=32)
+    ap.add_argument("--max-hours", type=float, default=8.0)
+    ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--denoise", action="store_true", help="the first turn restates the request before calling tools")
+    ap.add_argument("--tool-drop", type=float, default=0.0, help="chance that an app the gold calls do not use leaves the tool list")
+    ap.add_argument("--noisy-only", action="store_true", help="with --transcripts: skip the variant with gold transcripts")
+    ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
+    ap.add_argument("--synth", default=None, help="synthetic conversations: a JSONL file, or 'package' for the bundled one")
+    ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
+    ap.add_argument("--max-rss-gb", type=float, default=9.0, help="replace the process with a fresh one above this much RAM")
+    ap.add_argument("--max-restarts", type=int, default=8)
+    args = ap.parse_args(argv)
+
+    models.seed_everything(args.seed)
+    root = data.find_root("train")
+    items = data.load_split("train", root)
+    catalog = data.load_catalog("train", root)
+    holdout = data.id_set(args.holdout_file) if args.holdout_file else set()
+    items = [i for i in items if i["id"] not in holdout]
+    noisy = None
+    if args.transcripts:
+        from .infer import load_transcripts
+        noisy = load_transcripts(args.transcripts)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    tokenizer, model = models.load_llm(args.llm)
+    print("parameters", models.count_parameters(model), flush=True)
+    model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=args.lora_r, lora_dropout=0.05,
+                                             target_modules=_TARGETS, task_type="CAUSAL_LM"))
+    model.print_trainable_parameters()
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    model.enable_input_require_grads()
+    model.config.use_cache = False
+
+    device, dtype = models.device_and_dtype()
+    params = [p for p in model.parameters() if p.requires_grad]
+    optim = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0)
+    scaler = torch.amp.GradScaler(device, enabled=dtype == torch.float16)
+
+    encoded = []
+    drop_rng = random.Random(args.seed)
+    history_ok = prompts.final_call_policy(items) if args.label_history else None
+    tok = lambda t: tokenizer(t, add_special_tokens=False)["input_ids"]  # noqa: E731
+
+    def add(item: dict, texts: dict) -> None:
+        ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok)
+        if len(ids) <= args.max_seq_len:
+            encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+
+    for item in items:
+        if noisy is None or not args.noisy_only:
+            add(item, prompts.gold_transcripts(item))
+        if noisy is not None:
+            add(item, noisy)
+    real = len(encoded)
+    if args.synth:
+        # Synthetic conversations cover apps train does not have, so the prompts need their tools too.
+        catalog.update(data.load_catalog("public_test", data.find_root("public_test")))
+        path = Path(__file__).parent / "synth_samples.jsonl" if args.synth == "package" else Path(args.synth)
+        synth = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        noise = None
+        if noisy is not None:
+            pairs = [(ref, noisy[audio]) for i in items for audio, ref in prompts.gold_transcripts(i).items() if audio in noisy]
+            noise = ConfusionNoise.from_pairs(pairs)
+            print(f"noise model: WER {noise.wer:.3f}, {len(noise.table)} confused words", flush=True)
+        for item in synth:
+            texts = prompts.gold_transcripts(item)
+            add(item, {a: noise.apply(t, drop_rng) for a, t in texts.items()} if noise else texts)
+    sizes = sorted(e[0].shape[1] for e in encoded)
+    print(f"encoded {len(encoded)} conversations ({real} real) from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
+
+    total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
+    warmup = max(10, total_steps // 20)
+    def lr_at(step):
+        if step < warmup:
+            return args.lr * (step + 1) / warmup
+        return args.lr * 0.5 * (1 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))
+
+    rng = random.Random(args.seed)
+    step, seen, running, epoch, restarts, spent = 0, 0, 0.0, 0, 0, 0.0
+    order, position = None, 0
+    resume_file = out / "resume.pt"
+    if resume_file.exists():  # this process replaced one that had grown too large
+        state = torch.load(resume_file, map_location=device, weights_only=False)
+        set_peft_model_state_dict(model, load_file(str(out / "adapter" / "adapter_model.safetensors")))
+        optim.load_state_dict(state["optim"])
+        scaler.load_state_dict(state["scaler"])
+        rng.setstate(state["rng"])
+        step, seen, epoch, restarts, spent = state["step"], state["seen"], state["epoch"], state["restarts"], state["spent"]
+        order, position = state["order"], state["position"]
+        print(f"resumed at step {step}, restart {restarts}", flush=True)
+    started = time.monotonic() - spent
+    deadline = started + args.max_hours * 3600
+    model.train()
+    done = False
+    while not done:
+        if order is None:
+            order, position = list(range(len(encoded))), 0
+            rng.shuffle(order)
+            if args.longest_first:  # smoke runs: reach the memory peak in the first steps
+                order.sort(key=lambda i: -encoded[i][0].shape[1])
+        while position < len(order):
+            ids, labels = encoded[order[position]]
+            position += 1
+            try:
+                with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
+                    running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
+            except torch.cuda.OutOfMemoryError:  # one long sample must not cost hours of training
+                print(json.dumps({"skipped_tokens": ids.shape[1], "step": step}), flush=True)
+                optim.zero_grad(set_to_none=True)
+                torch.cuda.empty_cache()
+                seen -= seen % args.grad_accum  # the partial accumulation is gone
+                continue
+            seen += 1
+            if seen % args.grad_accum:
+                continue
+            scaler.unscale_(optim)
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            for group in optim.param_groups:
+                group["lr"] = lr_at(step)
+            scaler.step(optim)
+            scaler.update()
+            optim.zero_grad(set_to_none=True)
+            step += 1
+            if step % 20 == 0 or step == 1:
+                print(json.dumps({"epoch": round(seen / len(encoded), 3), "step": step, "of": total_steps,
+                                  "loss": round(running / (args.grad_accum * (20 if step % 20 == 0 else 1)), 4),
+                                  "lr": round(lr_at(step), 7), "elapsed_min": round((time.monotonic() - started) / 60, 1),
+                                  "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
+                                  "rss_gb": round(rss_gb(), 1)}), flush=True)
+                running = 0.0
+            if step % args.save_every == 0:  # a killed process must not lose hours of training
+                model.save_pretrained(out / "adapter")
+            if step % 20 == 0:  # RAM creeps up over a run and two runs share one host, so hand freed pages back
+                gc.collect()
+                _LIBC.malloc_trim(0)
+            if step >= total_steps or time.monotonic() > deadline:
+                done = True
+                break
+            if rss_gb() > args.max_rss_gb and restarts < args.max_restarts:
+                # RAM grows slowly over hours, and near the host's limit training first crawls and is then killed. A fresh process
+                # costs a few minutes and works whatever the cause.
+                model.save_pretrained(out / "adapter")
+                torch.save({"optim": optim.state_dict(), "scaler": scaler.state_dict(), "rng": rng.getstate(), "step": step, "seen": seen,
+                            "epoch": epoch, "restarts": restarts + 1, "spent": time.monotonic() - started, "order": order, "position": position}, resume_file)
+                print(f"restarting at step {step}: RSS {rss_gb():.1f} GB", flush=True)
+                os.execv(sys.executable, [sys.executable, "-m", "lifemate.train", *sys.argv[1:]])
+        if not done:
+            order = None
+            epoch += 1
+
+    resume_file.unlink(missing_ok=True)
+    model.save_pretrained(out / "adapter")
+    metrics = {"steps": step, "seen": seen, "epochs": seen / len(encoded), "samples": len(items), "conversations": len(encoded),
+               "minutes": (time.monotonic() - started) / 60,
+               "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+               "peak_gpu_gb": torch.cuda.max_memory_allocated() / 2**30 if torch.cuda.is_available() else None}
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
+    print(json.dumps(metrics), flush=True)
+    return metrics
+
+
+if __name__ == "__main__":
+    main()

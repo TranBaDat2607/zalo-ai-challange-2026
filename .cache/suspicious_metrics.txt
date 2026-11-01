@@ -1,0 +1,60 @@
+ID: q_3cac54cdb967 | BIZ: dev_001 | FLAGS: ['superlative/rank']
+  Q: dthu 7 ngay gan nhat bnhiu z?
+  Ans: {'id': 'q_3cac54cdb967', 'type': 'number', 'answer': 93247100}
+
+ID: q_a8da9136963f | BIZ: dev_001 | FLAGS: ['superlative/rank']
+  Q: 7 ngay gan nhat tiem co bnhiu don?
+  Ans: {'id': 'q_a8da9136963f', 'type': 'number', 'answer': 359}
+
+ID: q_c0a590d269df | BIZ: dev_001 | FLAGS: ['customer']
+  Q: tuần trước bán đc tổng mấy chai, tính hết các mặt hàng bán theo chai?
+  Ans: {'id': 'q_c0a590d269df', 'type': 'number', 'answer': 699}
+
+ID: q_64045044c253 | BIZ: dev_003 | FLAGS: ['customer']
+  Q: th 3/25 quan ban ra bao nhieu cai banh croissant?
+  Ans: {'id': 'q_64045044c253', 'type': 'number', 'answer': 112}
+
+ID: q_cda272637d58 | BIZ: dev_003 | FLAGS: ['cancel']
+  Q: tháng này doanh thu các đơn trả bằng chuyển khoản được bao nhiêu?
+  Ans: {'id': 'q_cda272637d58', 'type': 'number', 'answer': 67001700}
+
+ID: q_ce16270f4c20 | BIZ: dev_003 | FLAGS: ['superlative/rank']
+  Q: 30 ngay gan nhat quan ban duoc tat ca bao nheiu ly?
+  Ans: {'id': 'q_ce16270f4c20', 'type': 'number', 'answer': 5868}
+
+ID: q_8eacb946fa1a | BIZ: dev_005 | FLAGS: ['superlative/rank']
+  Q: tien ban hang 7 ngay gan nhat duoc bao nhieu?
+  Ans: {'id': 'q_8eacb946fa1a', 'type': 'number', 'answer': 76743200}
+
+ID: q_cd3203f2d813 | BIZ: dev_005 | FLAGS: ['customer']
+  Q: tháng 9 năm 2025 nurofen for children hỗn dịch chai 60ml bán được mấy chai vậy?
+  Ans: {'id': 'q_cd3203f2d813', 'type': 'number', 'answer': 120}
+
+ID: q_da623a004480 | BIZ: dev_005 | FLAGS: ['customer']
+  Q: tháng 3/2025 bán prednisolon 5mg boston chai 500 viên được bao nhiêu tiền?
+  Ans: {'id': 'q_da623a004480', 'type': 'number', 'answer': 55000}
+
+ID: q_624351bf768f | BIZ: dev_006 | FLAGS: ['cancel']
+  Q: 6/2025 các đơn trả bằng chuyển khoản đem về bao nhiêu doanh thu?
+  Ans: {'id': 'q_624351bf768f', 'type': 'number', 'answer': 80104100}
+
+ID: q_f264ab49a2c8 | BIZ: dev_006 | FLAGS: ['customer']
+  Q: nature's bounty vitamin e 400 iu chai 30 viên t5/2026 bán được mấy chai?
+  Ans: {'id': 'q_f264ab49a2c8', 'type': 'number', 'answer': 64}
+
+ID: q_21b93db251ef | BIZ: dev_008 | FLAGS: ['superlative/rank']
+  Q: 30 ngay gan nhat quan co bao nhieu don?
+  Ans: {'id': 'q_21b93db251ef', 'type': 'number', 'answer': 1586}
+
+ID: q_c76ae61c6092 | BIZ: dev_008 | FLAGS: ['superlative/rank']
+  Q: tong so dh trong 30 ngay gan nhat la bnhiu?
+  Ans: {'id': 'q_c76ae61c6092', 'type': 'number', 'answer': 2002}
+
+ID: q_545c34b86eb0 | BIZ: dev_009 | FLAGS: ['change/comparison']
+  Q: chong quý 1/2025 tiệm bán được bao nhiêu đơn?
+  Ans: {'id': 'q_545c34b86eb0', 'type': 'number', 'answer': 4080}
+
+ID: q_c4f79f600dc0 | BIZ: dev_013 | FLAGS: ['superlative/rank']
+  Q: 30 ngay gan nhat doanhthu duoc bao nhieu?
+  Ans: {'id': 'q_c4f79f600dc0', 'type': 'number', 'answer': 448338500}
+
