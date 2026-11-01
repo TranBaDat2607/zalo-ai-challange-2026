@@ -28,7 +28,7 @@ def find_code():
 
 
 env = {**os.environ, "PYTHONPATH": find_code(), "TOKENIZERS_PARALLELISM": "false",
-       "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
+       "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "MALLOC_ARENA_MAX": "2"}
 os.environ.update(env)
 if shutil.which("nvidia-smi"):  # absent on CPU kernels
     subprocess.run(["nvidia-smi", "-L"])
