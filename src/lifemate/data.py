@@ -35,7 +35,9 @@ def load_split(split: str, root: Path) -> list:
 
 
 def id_set(spec: str) -> set:
-    """Sample ids from a JSON file, or 'splits' for the fixed validation split (random part plus held-out apps)."""
+    """Sample ids from a JSON file, an inline JSON list, or 'splits' for the fixed validation split (random part plus held-out apps)."""
+    if spec.startswith("["):
+        return set(json.loads(spec))
     if spec == "splits":
         splits = json.loads((Path(__file__).parent / "splits.json").read_text(encoding="utf-8"))
         return set(splits["random"]) | set(splits["apps"])
