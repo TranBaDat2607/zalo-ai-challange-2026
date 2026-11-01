@@ -82,7 +82,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
     ap.add_argument("--synth", default=None, help="synthetic conversations: a JSONL file, or 'package' for the bundled one")
     ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
-    ap.add_argument("--max-rss-gb", type=float, default=11.0, help="replace the process with a fresh one above this much RAM")
+    ap.add_argument("--max-rss-gb", type=float, default=9.0, help="replace the process with a fresh one above this much RAM")
     ap.add_argument("--max-restarts", type=int, default=8)
     args = ap.parse_args(argv)
 
