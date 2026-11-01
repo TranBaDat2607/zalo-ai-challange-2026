@@ -10,13 +10,15 @@ import ctypes
 import gc
 import json
 import math
+import os
 import random
-import resource
+import sys
 import time
 from pathlib import Path
 
 import torch
-from peft import LoraConfig, get_peft_model
+from peft import LoraConfig, get_peft_model, set_peft_model_state_dict
+from safetensors.torch import load_file
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from . import data, models, prompts
@@ -24,6 +26,14 @@ from .noise import ConfusionNoise
 from .prompts import encode_conversation
 
 _LIBC = ctypes.CDLL("libc.so.6")
+
+
+def rss_gb() -> float:
+    """Current resident memory of this process."""
+    with open("/proc/self/statm", encoding="ascii") as f:
+        return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**30
+
+
 # Qwen3.5 mixes full attention (q/k/v/o_proj, every 4th layer) and linear attention (in_proj_*, out_proj); adapt both and the MLP.
 _TARGETS = r"^(?!.*(visual|vision)).*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$"
 
@@ -72,6 +82,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
     ap.add_argument("--synth", default=None, help="synthetic conversations: a JSONL file, or 'package' for the bundled one")
     ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
+    ap.add_argument("--max-rss-gb", type=float, default=11.0, help="replace the process with a fresh one above this much RAM")
+    ap.add_argument("--max-restarts", type=int, default=8)
     args = ap.parse_args(argv)
 
     models.seed_everything(args.seed)
@@ -140,17 +152,32 @@ def main(argv=None) -> dict:
             return args.lr * (step + 1) / warmup
         return args.lr * 0.5 * (1 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))
 
-    deadline = time.monotonic() + args.max_hours * 3600
     rng = random.Random(args.seed)
-    step, seen, running, epoch = 0, 0, 0.0, 0
-    started = time.monotonic()
+    step, seen, running, epoch, restarts, spent = 0, 0, 0.0, 0, 0, 0.0
+    order, position = None, 0
+    resume_file = out / "resume.pt"
+    if resume_file.exists():  # this process replaced one that had grown too large
+        state = torch.load(resume_file, map_location=device, weights_only=False)
+        set_peft_model_state_dict(model, load_file(str(out / "adapter" / "adapter_model.safetensors")))
+        optim.load_state_dict(state["optim"])
+        scaler.load_state_dict(state["scaler"])
+        rng.setstate(state["rng"])
+        step, seen, epoch, restarts, spent = state["step"], state["seen"], state["epoch"], state["restarts"], state["spent"]
+        order, position = state["order"], state["position"]
+        print(f"resumed at step {step}, restart {restarts}", flush=True)
+    started = time.monotonic() - spent
+    deadline = started + args.max_hours * 3600
     model.train()
     done = False
     while not done:
-        rng.shuffle(encoded)
-        if args.longest_first:  # smoke runs: reach the memory peak in the first steps
-            encoded.sort(key=lambda e: -e[0].shape[1])
-        for ids, labels in encoded:
+        if order is None:
+            order, position = list(range(len(encoded))), 0
+            rng.shuffle(order)
+            if args.longest_first:  # smoke runs: reach the memory peak in the first steps
+                order.sort(key=lambda i: -encoded[i][0].shape[1])
+        while position < len(order):
+            ids, labels = encoded[order[position]]
+            position += 1
             try:
                 with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
                     running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
@@ -176,7 +203,7 @@ def main(argv=None) -> dict:
                                   "loss": round(running / (args.grad_accum * (20 if step % 20 == 0 else 1)), 4),
                                   "lr": round(lr_at(step), 7), "elapsed_min": round((time.monotonic() - started) / 60, 1),
                                   "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
-                                  "rss_gb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 1)}), flush=True)
+                                  "rss_gb": round(rss_gb(), 1)}), flush=True)
                 running = 0.0
             if step % args.save_every == 0:  # a killed process must not lose hours of training
                 model.save_pretrained(out / "adapter")
@@ -186,8 +213,19 @@ def main(argv=None) -> dict:
             if step >= total_steps or time.monotonic() > deadline:
                 done = True
                 break
-        epoch += 1
+            if rss_gb() > args.max_rss_gb and restarts < args.max_restarts:
+                # RAM grows slowly over hours, and near the host's limit training first crawls and is then killed. A fresh process
+                # costs a few minutes and works whatever the cause.
+                model.save_pretrained(out / "adapter")
+                torch.save({"optim": optim.state_dict(), "scaler": scaler.state_dict(), "rng": rng.getstate(), "step": step, "seen": seen,
+                            "epoch": epoch, "restarts": restarts + 1, "spent": time.monotonic() - started, "order": order, "position": position}, resume_file)
+                print(f"restarting at step {step}: RSS {rss_gb():.1f} GB", flush=True)
+                os.execv(sys.executable, [sys.executable, "-m", "lifemate.train", *sys.argv[1:]])
+        if not done:
+            order = None
+            epoch += 1
 
+    resume_file.unlink(missing_ok=True)
     model.save_pretrained(out / "adapter")
     metrics = {"steps": step, "seen": seen, "epochs": seen / len(encoded), "samples": len(items), "conversations": len(encoded),
                "minutes": (time.monotonic() - started) / 60,
