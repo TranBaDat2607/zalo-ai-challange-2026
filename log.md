@@ -119,3 +119,50 @@ Public test transcripts come from a medium model trained on all train samples.
 - 05:40: `exp6` is lost. Its surviving variant ran out of GPU memory on one long sample at minute 210, and that version only saved at the end, so about 5.5 GPU hours
   produced no adapter. Training now skips a sample that runs out of memory, caps conversations at 3,700 tokens, and saves every 100 steps.
 - Without `flash-linear-attention` the first training step comes after 0.5 min instead of 5.6 min, and RAM is logged from now on.
+- Later on 1 Nov: `flash-linear-attention` is gone. Training speed is the same without it (7.4 vs 6.9 s per conversation), and it took 5 minutes to warm up.
+- RAM still grows over a run without it: `exp9` went from 9 GB to 15 GB per process, slowed to 9 steps in 42 minutes near the end, and one variant was killed.
+  Those `rss_gb` values were peak RAM, and real baseline RSS is about 2 GB. The cause is still unknown. Training now trims memory every 20 steps and, above 9 GB, saves its full
+  state and restarts itself in place (tested in the `smoke-resume` kernel, about 3 minutes per restart).
+
+## Handoff (1 Nov 2026, 09:45)
+
+The session stopped here at the user's request. **No real score exists yet**: the only submission is the empty baseline, 5.99.
+
+### Still running on Kaggle
+
+`exp9` keeps running without this session. It should finish by about 12:00 (its limit is 12:10).
+
+| GPU | Variant | State |
+|---|---|---|
+| 1 | With correction turn (`--denoise`) | Training stopped at the time cap, step 349 of 429. Validation at 59 of 386 at 09:44, then public test inference. |
+| 0 | Without correction turn | Killed for RAM at about step 350. No validation or public run. Its last saved adapter should be step 300, in `fold/adapter`; I have not seen the output yet. |
+
+The partial validation mean is 76.3 on the first 59 samples only. These are mostly the easiest family and exclude the later samples, so do not read it as the final score.
+
+### Done so far
+
+- Agent loop with guards, compact prompt, trainer with OOM skip and restart, synthetic data for public-only apps (564 conversations, `scripts/make_synth.py`), noise model.
+- ASR stage complete (`exp7`): out-of-fold transcripts `medium_train.json` at 8.87 % WER, all-data model, public transcripts `medium_public_test.json`.
+- Decision: PhoWhisper-medium is the ASR. Large is only 0.7 points better on the same fold (8.08 % vs 8.77 %).
+- Written but **not yet run**: `src/lifemate/solve.py`, `src/lifemate/export_models.py`, `docker/`. The agent guards (`tidy`, unseen IDs, stop after asking) first run in `exp9`.
+- All code is on branch `lifemate-agent` (local only). **Not merged into `dev`, and nothing is pushed.**
+
+### What to do next, in order
+
+1. **Collect `exp9`** when it completes: `python scripts/kg.py collect exp9 --pattern '(\.json$|\.jsonl$|\.log$)'`
+2. **Read the validation:** `python scripts/analyze.py outputs/exp9/fold_dn_eval --show 40`. It splits scores by family and by held-out apps, which shows how well the agent handles unseen apps.
+3. **First real submission:** run `python scripts/profile_submission.py outputs/exp9/public_dn/submission.jsonl`, then upload that file in Chrome (Public Submissions, Submit new entry, hidden file input, description, Make submission). Scoring is instant. There are 5 submissions per day.
+4. **Evaluate the variant without the correction turn**, from its step-300 adapter, to decide whether the correction turn helps. Check that `fold/adapter` exists first:
+   `python scripts/kg.py push --hours 2.2 --from-kernel tranbadat/lifemate-exp7 --from-kernel tranbadat/lifemate-exp9 exp10 jobs -- --plan "$(cat scripts/plans/eval_no_correction.json | tr -d '\n')"`
+   The comparison is not quite fair: step 300 has a higher learning rate than the other variant's step 349.
+5. **Fix what the errors show** (prompt rules, more synthetic scenarios), judged on validation.
+6. **Train on all samples** with the better variant: `scripts/plans/llm_full_template.json` (add `--denoise` to both steps if it wins), with `--from-kernel tranbadat/lifemate-exp7`. About 4.5 h plus 1.4 h inference, and the full-data score is the one that should climb the leaderboard.
+7. **More ASR:** medium was still improving at epoch 5, so try 8 epochs. Also try a second fine-tuned reading next to medium (`--transcripts a.json,b.json` already merges them; medium plus turbo totals 5.78B with the text-only LLM).
+8. **Final package, due 16 Nov 23:59 GMT+7:** export the models, run `solve.py` on Kaggle and check every sample stays under 30 s, and build the Docker image once the organisers publish their guidelines. Note `auto:full` would match both the LLM and ASR adapters, so pass explicit paths to `export_models`.
+9. **Merge `lifemate-agent` into `dev`** at a good milestone. `dev` holds the DataMate solver, and only `dev` may receive merges.
+
+### Quota and limits
+
+- GPU: 17.8 of 30 h used at 09:44, reset on 7 Nov. `exp9` will use about 2.4 h more, leaving about 9.8 h this week, enough for steps 4 and 6 but not much else. Check with `kaggle quota`.
+- A session costs quota per hour whether it uses one GPU or two, so always use both.
+- Plans for repeat runs are in `scripts/plans/`. Push flags go before the kernel name.
