@@ -8,6 +8,10 @@ train+public_test/
 kernels/
 outputs/
 
+# Docker build inputs: the exported models (several GB) and the packaged transcripts, made before each build
+models/
+package_data/
+
 # Secrets
 .env
 

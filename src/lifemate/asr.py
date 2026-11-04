@@ -2,6 +2,8 @@
 
 Decoding is always greedy so that re-runs give the same text.
 """
+import contextlib
+
 import numpy as np
 import soundfile as sf
 import torch
@@ -14,8 +16,9 @@ def read_audio(path: str) -> np.ndarray:
     audio, rate = sf.read(path, dtype="float32", always_2d=False)
     if audio.ndim > 1:
         audio = audio.mean(axis=1)
-    if rate != 16000:
-        raise ValueError(f"{path}: expected 16 kHz, found {rate}")
+    if rate != 16000:  # every train and public clip is 16 kHz; a different test clip is resampled rather than lost
+        n = int(round(len(audio) * 16000 / rate))
+        audio = np.interp(np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio).astype(np.float32)
     return audio
 
 
@@ -100,8 +103,12 @@ class Whisper:
 
     def __init__(self, name: str, adapter: str = None):
         from transformers import AutoProcessor, WhisperForConditionalGeneration
+        # GPU: float16 as everywhere else. CPU (only a smoke test of the offline package): the LLM's CPU dtype, float32 unless
+        # LIFEMATE_CPU_DTYPE says otherwise (bfloat16 lets both models fit in 16 GB of RAM).
+        from .models import device_and_dtype
+        self.device, self.dtype = device_and_dtype()
         self.processor = AutoProcessor.from_pretrained(adapter or name)
-        self.model = WhisperForConditionalGeneration.from_pretrained(name, dtype=torch.float16).to("cuda").eval()
+        self.model = WhisperForConditionalGeneration.from_pretrained(name, dtype=self.dtype).to(self.device).eval()
         if adapter:
             from peft import PeftModel
             self.model = PeftModel.from_pretrained(self.model, adapter).merge_and_unload()
@@ -116,8 +123,8 @@ class Whisper:
         out = [""] * len(paths)
         for index in _batches(audio, batch_size):
             part = [audio[i] for i in index]
-            feats = log_mel(self.processor.feature_extractor, part).to("cuda", dtype=torch.float16)
-            with torch.autocast("cuda", dtype=torch.float16):
+            feats = log_mel(self.processor.feature_extractor, part).to(self.device, dtype=self.dtype)
+            with torch.autocast("cuda", dtype=torch.float16) if self.device == "cuda" else contextlib.nullcontext():
                 ids = greedy_decode(self.model, feats, self.prompt, self.eos, token_limits(part))
             for i, text in zip(index, self.processor.batch_decode(ids, skip_special_tokens=True)):
                 out[i] = text.strip()

@@ -18,6 +18,7 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 BUDGET_S = 27.0  # the limit is 30 s per sample; no new LLM step starts after this long
+HARD_S = 28.5  # and a step still decoding stops here, so a slow last step cannot run past the limit
 
 
 def locate_split(data_dir: Path) -> tuple:
@@ -52,8 +53,14 @@ def main(argv=None) -> None:
     ap.add_argument("--max-new-tokens", type=int, default=256)
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--denoise", action="store_true")
+    ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
+    ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--shard", type=int, default=0, help="with --shards: run every n-th sample from this one (one process per GPU)")
+    ap.add_argument("--shards", type=int, default=1)
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--budget-s", type=float, default=BUDGET_S, help="only for a CPU smoke test of the package")
+    ap.add_argument("--hard-s", type=float, default=HARD_S, help="only for a CPU smoke test of the package")
     args = ap.parse_args(argv)
 
     import torch
@@ -62,12 +69,21 @@ def main(argv=None) -> None:
     from .infer import Generator, merge_readings, run_agent
 
     seed_all(args.seed)
-    split, root = locate_split(Path(args.data))
+    from importlib.metadata import version
+    print("versions:", {"torch": torch.__version__, "cuda": torch.version.cuda,
+                        **{p: version(p) for p in ("transformers", "peft", "accelerate", "numpy", "soundfile")},
+                        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None}, flush=True)
+    if args.data.startswith("auto:"):  # a Kaggle check: the split wherever the data package is mounted
+        split = args.data[len("auto:"):]
+        root = data.find_root(split)
+    else:
+        split, root = locate_split(Path(args.data))
     items = data.load_split(split, root)
     catalog = data.load_catalog(split, root)
     tool_env = data.import_tool_env(split, root)
     if args.limit:
         items = items[: args.limit]
+    items = items[args.shard::args.shards]
 
     readers = [asr.load(p) for p in args.asr.split(",")]
     tokenizer, model = models.load_llm(args.llm)
@@ -76,27 +92,54 @@ def main(argv=None) -> None:
     print(f"{split}: {len(items)} samples, {params / 1e9:.3f}B parameters in total", flush=True)
     if params >= 6e9:
         raise SystemExit("over the 6B parameter limit")
-    gen = Generator(tokenizer, model, args.max_new_tokens)
+    gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias)
+    warm_up(readers, gen)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     total_s, slowest = 0.0, 0.0
-    with open(out / "submission.jsonl", "w", encoding="utf-8") as fout:
+    with open(out / "submission.jsonl", "w", encoding="utf-8") as fout, open(out / "timing.jsonl", "w", encoding="utf-8") as flog:
         for n, item in enumerate(items):
             start = time.monotonic()
-            env = tool_env(split, item["id"], root=root)  # exactly one per sample
-            audio = [t["audio"] for t in item["history"] if t["role"] == "user" and t.get("audio")] + [item["audio"]]
-            paths = [str(Path(root) / split / a) for a in audio]
-            readings = [r.transcribe(paths, 8) for r in readers]
-            texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}
-            stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + BUDGET_S, args.max_steps, denoise=args.denoise, catalog=catalog)
-            fout.write(json.dumps({"id": item["id"], "tool_calls": env.get_tool_calls(), "state_hash": env.get_state_hash()}, ensure_ascii=False) + "\n")
+            env, stats, error = None, {}, None
+            gen.stop_at, cut_before = start + args.hard_s, gen.cut
+            try:  # one failing sample must not cost the lines of the others
+                env = tool_env(split, item["id"], root=root)  # exactly one per sample
+                audio = [t["audio"] for t in item["history"] if t["role"] == "user" and t.get("audio")] + [item["audio"]]
+                paths = [str(Path(root) / split / a) for a in audio]
+                readings = [r.transcribe(paths, 8) for r in readers]
+                texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}
+                stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
+                                  denoise=args.denoise, catalog=catalog, broaden=args.broaden_search)
+            except Exception as e:  # noqa: BLE001  (logged, and the calls made so far still go in the file)
+                error = f"{type(e).__name__}: {e}"
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            line = {"id": item["id"], "tool_calls": env.get_tool_calls() if env else [], "state_hash": env.get_state_hash() if env else ""}
+            fout.write(json.dumps(line, ensure_ascii=False) + "\n")
             fout.flush()
             seconds = time.monotonic() - start
             total_s, slowest = total_s + seconds, max(slowest, seconds)
-            print(f"{n + 1}/{len(items)} {item['id']} {seconds:.1f}s steps={stats['steps']} {stats['stop']}", flush=True)
+            flog.write(json.dumps({"id": item["id"], "seconds": round(seconds, 2), "steps": stats.get("steps"), "stop": stats.get("stop"),
+                                   "broadened": stats.get("broadened"), "ask_flips": stats.get("ask_flips"), "hard_stop": gen.cut - cut_before, "error": error}, ensure_ascii=False) + "\n")
+            flog.flush()
+            print(f"{n + 1}/{len(items)} {item['id']} {seconds:.1f}s steps={stats.get('steps')} {stats.get('stop')}{' ' + error if error else ''}", flush=True)
     print(f"mean {total_s / max(len(items), 1):.1f} s, slowest {slowest:.1f} s", flush=True)
     del torch
+
+
+def warm_up(readers: list, gen) -> None:
+    """The first calls on a GPU compile kernels and fill allocator caches. Do that here, not in the first timed sample."""
+    import numpy as np
+    import soundfile as sf
+
+    from . import prompts
+    path = Path(tempfile.mkdtemp(prefix="lifemate_warm_")) / "silence.wav"
+    sf.write(str(path), np.zeros(16000, dtype=np.float32), 16000)
+    for r in readers:
+        r.transcribe([str(path)], 1)
+    gen.generate(gen.encode(prompts.turn("user", "Xin chào") + prompts.GEN_PREFIX), None, 0)
+    gen.flips = 0
 
 
 if __name__ == "__main__":

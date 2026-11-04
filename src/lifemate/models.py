@@ -1,4 +1,5 @@
 """Model loading shared by training and inference."""
+import os
 import random
 
 import numpy as np
@@ -17,7 +18,10 @@ def seed_everything(seed: int) -> None:
 
 def device_and_dtype():
     # Kaggle's T4 has no native bf16, so fp16 is the GPU dtype here.
-    return ("cuda", torch.float16) if torch.cuda.is_available() else ("cpu", torch.float32)
+    if torch.cuda.is_available():
+        return "cuda", torch.float16
+    # CPU is only for smoke tests. float32 needs 17 GB for the LLM; LIFEMATE_CPU_DTYPE=bfloat16 halves that.
+    return "cpu", getattr(torch, os.environ.get("LIFEMATE_CPU_DTYPE", "float32"))
 
 
 def load_llm(name: str, adapter: str = None):
