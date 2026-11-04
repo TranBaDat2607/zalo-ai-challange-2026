@@ -3,11 +3,18 @@
 
     python scripts/kg.py data                 create or version the private data dataset
     python scripts/kg.py code                 create or version the private code dataset
+    python scripts/kg.py upload SLUG PATH...  create or version a private dataset holding these files or folders
     python scripts/kg.py push NAME MODULE [--from-kernel K]... [--dataset D]... [--no-gpu] [-- module args]
     python scripts/kg.py status NAME          kernel status
     python scripts/kg.py wait NAME            poll until the kernel finishes
     python scripts/kg.py collect NAME         download outputs to outputs/NAME/
     python scripts/kg.py quota                remaining weekly GPU hours
+    python scripts/kg.py whoami               the account in use and the owners of its datasets
+    python scripts/kg.py cli ARGS...          any other kaggle command (not auth or config) under the account
+
+--account NAME (before the command) picks an account from ~/.kaggle/kg_accounts.json, for example
+{"main": {"user": "tranbadat"}, "acc2": {"user": "dangvudinh", "token_file": "~/.kaggle/<token file>"}}. An account
+with a token file hands that token to the Kaggle CLI in its environment; the file is read, never printed.
 """
 import argparse
 import json
@@ -27,17 +34,47 @@ KAGGLE = shutil.which("kaggle") or str(Path(sys.executable).parent / "kaggle")
 DATA_SLUG, CODE_SLUG = "lifemate-data", "lifemate-code"
 # Kaggle's image can lag behind the newest model architectures.
 PIP = ["transformers", "peft", "accelerate"]
+ACCOUNTS = Path.home() / ".kaggle" / "kg_accounts.json"
+DEFAULT_USER = "tranbadat"
+# Kaggle CLI 2.2 prints these and still exits 0; a push can also go through with some inputs missing.
+SILENT_FAILURES = ("kernel push error", "dataset creation error", "dataset version creation error", "could not be added",
+                   "client error", "could not submit", "could not find")
+_account = {"user": DEFAULT_USER}
+_env = {k: v for k, v in os.environ.items() if k not in ("VERBOSE", "VERBOSE_OUTPUT")}  # with these the CLI prints its bearer token
 
 
-def kaggle(*args, check=True, capture=False) -> subprocess.CompletedProcess:
-    res = subprocess.run([KAGGLE, "-W", *args], text=True, capture_output=capture, encoding="utf-8", errors="replace")
+def use_account(name: str) -> None:
+    global _account
+    if not name:
+        return
+    accounts = json.loads(ACCOUNTS.read_text(encoding="utf-8")) if ACCOUNTS.exists() else {}
+    if name not in accounts:
+        raise SystemExit(f"unknown account {name!r}; {ACCOUNTS} lists {sorted(accounts)}")
+    _account = accounts[name]
+    if _account.get("token_file"):
+        for key in ("KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_API_TOKEN"):
+            _env.pop(key, None)
+        _env["KAGGLE_API_TOKEN"] = Path(_account["token_file"]).expanduser().read_text(encoding="utf-8").strip()
+
+
+def kaggle(*args, check=True, capture=False, strict=False) -> subprocess.CompletedProcess:
+    """``strict`` shows the output and fails on the error messages the CLI prints while exiting 0."""
+    res = subprocess.run([KAGGLE, "-W", *args], text=True, capture_output=capture or strict, encoding="utf-8",
+                         errors="replace", env=_env)
+    what = f"kaggle {args[0]} {args[1] if len(args) > 1 else ''}"
+    if strict:
+        text = (res.stdout or "") + (res.stderr or "")
+        print(text.rstrip(), flush=True)
+        found = [m for m in SILENT_FAILURES if m in text.lower()]
+        if found:
+            raise SystemExit(f"{what} reported {found}")
     if check and res.returncode:
-        raise SystemExit(f"kaggle {args[0]} {args[1] if len(args) > 1 else ''} failed\n{res.stdout or ''}{res.stderr or ''}")
+        raise SystemExit(f"{what} failed\n{res.stdout or ''}{res.stderr or ''}")
     return res
 
 
 def username() -> str:
-    return "tranbadat"
+    return _account["user"]
 
 
 def dataset_exists(ref: str) -> bool:
@@ -63,9 +100,9 @@ def publish(folder: Path, slug: str, title: str, message: str) -> None:
     meta = {"title": title, "id": ref, "licenses": [{"name": "other"}]}
     (folder / "dataset-metadata.json").write_text(json.dumps(meta, indent=1))
     if dataset_exists(ref):
-        kaggle("datasets", "version", "-p", str(folder), "-m", message, "-r", "zip", "-t")
+        kaggle("datasets", "version", "-p", str(folder), "-m", message, "-r", "zip", "-t", strict=True)
     else:
-        kaggle("datasets", "create", "-p", str(folder), "-r", "zip", "-t")
+        kaggle("datasets", "create", "-p", str(folder), "-r", "zip", "-t", strict=True)
     time.sleep(30)  # the status keeps saying "ready" for the old version for a moment
     wait_ready(ref)
     print(f"https://www.kaggle.com/datasets/{ref}")
@@ -89,6 +126,21 @@ def cmd_code(args) -> None:
     # Kernels log this stamp, which shows the version they really got.
     (folder / "lifemate" / "BUILD.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {args.message}\n", encoding="utf-8")
     publish(folder, CODE_SLUG, "LifeMate code", args.message)
+
+
+def cmd_upload(args) -> None:
+    """Stage hard links of the given files and folders, so nothing else in their folders gets uploaded."""
+    folder = STAGE / args.slug
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    for path in map(Path, args.paths):
+        if path.is_dir():
+            subprocess.run(["cp", "-al", str(path), str(folder / path.name)], check=True)
+        elif path.is_file():
+            os.link(path, folder / path.name)
+        else:
+            raise SystemExit(f"{path} does not exist")
+    publish(folder, args.slug, (args.title or f"LifeMate {args.slug}")[:50], args.message)
 
 
 def kernel_ref(name: str) -> str:
@@ -117,7 +169,7 @@ def cmd_push(args) -> None:
         meta["machine_shape"] = "NvidiaTeslaT4"  # P100 is unsupported by the image's PyTorch
     (folder / "kernel-metadata.json").write_text(json.dumps(meta, indent=1))
     # The CLI cannot stop a run, so every run carries its own time limit.
-    kaggle("kernels", "push", "-p", str(folder), "-t", str(int(args.hours * 3600)))
+    kaggle("kernels", "push", "-p", str(folder), "-t", str(int(args.hours * 3600)), strict=True)
     print(f"https://www.kaggle.com/code/{meta['id']}")
 
 
@@ -150,13 +202,37 @@ def cmd_quota(_) -> None:
     kaggle("quota")
 
 
+def cmd_cli(args) -> None:
+    """Any other Kaggle CLI command under the chosen account, e.g. ``cli datasets files user/slug``."""
+    rest = [a for a in args.rest if a != "--"]
+    if not rest or rest[0] in ("auth", "config"):  # these can print credentials
+        raise SystemExit("cli: give a kaggle command other than auth or config")
+    kaggle(*rest)
+
+
+def cmd_whoami(_) -> None:
+    """The configured user, and the owners Kaggle reports for this login's own datasets: they must agree."""
+    res = kaggle("datasets", "list", "--mine", "--csv", capture=True)
+    owners = sorted({line.split("/", 1)[0] for line in res.stdout.splitlines()[1:] if "/" in line.split(",", 1)[0]})
+    print(f"account user: {username()}; owners of its datasets: {owners or 'none yet'}")
+    if owners and owners != [username()]:
+        raise SystemExit("the login in use belongs to another account")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--account", default=os.environ.get("KG_ACCOUNT"), help="a name from ~/.kaggle/kg_accounts.json")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("data", cmd_data), ("code", cmd_code)):
         p = sub.add_parser(name)
         p.add_argument("-m", "--message", default="update")
         p.set_defaults(fn=fn)
+    p = sub.add_parser("upload")
+    p.add_argument("slug")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--title", default=None)
+    p.add_argument("-m", "--message", default="update")
+    p.set_defaults(fn=cmd_upload)
     p = sub.add_parser("push")
     p.add_argument("name")
     p.add_argument("module", help="module under lifemate, e.g. infer")
@@ -176,9 +252,13 @@ def main() -> None:
         if name == "collect":
             p.add_argument("--pattern", help="regex of files to fetch, e.g. '(\\.log$|\\.json$)'")
         p.set_defaults(fn=cmd_collect if name == "collect" else fn)
-    p = sub.add_parser("quota")
-    p.set_defaults(fn=cmd_quota)
+    for name, fn in (("quota", cmd_quota), ("whoami", cmd_whoami)):
+        sub.add_parser(name).set_defaults(fn=fn)
+    p = sub.add_parser("cli")
+    p.add_argument("rest", nargs=argparse.REMAINDER)
+    p.set_defaults(fn=cmd_cli)
     args = ap.parse_args()
+    use_account(args.account)
     args.fn(args)
 
 

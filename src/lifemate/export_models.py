@@ -5,36 +5,59 @@
 The LLM is saved as the text model only, in half precision, so the vision tower of the checkpoint neither ships nor counts.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
 import torch
 
-from . import data, models
+from . import models
+from .infer import resolve_adapter as find_adapter
 
 
-def find_adapter(spec: str) -> str:
-    if not spec.startswith("auto"):
-        return spec
-    wanted = spec[5:]
-    found = [str(d) for d in data.walk_input("adapter_config.json") if not wanted or f"/{wanted}/" in str(d) + "/"]
-    print(spec, "->", found, flush=True)
-    if not found:
-        raise SystemExit(f"no adapter matches {spec}")
-    return found[0]
+
+
+def merge_mean(model, paths: list):
+    """``model`` with the mean of several LoRA deltas merged in (a soup of seeds).
+
+    Averaging the A and B factors separately would not average the deltas B·A. PEFT's "cat" combination stacks the
+    factors with the weights folded into B, which gives the weighted sum of the deltas exactly.
+    """
+    from peft import PeftModel
+    names = [f"seed{i}" for i in range(len(paths))]
+    model = PeftModel.from_pretrained(model, paths[0], adapter_name=names[0])
+    for name, path in zip(names[1:], paths[1:]):
+        model.load_adapter(path, adapter_name=name)
+    model.add_weighted_adapter(names, [1 / len(paths)] * len(paths), "mean", combination_type="cat")
+    model.set_adapter("mean")
+    return model.merge_and_unload(adapter_names=["mean"])
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="models")
     ap.add_argument("--llm", default=models.DEFAULT_LLM)
-    ap.add_argument("--llm-adapter", required=True)
+    ap.add_argument("--llm-adapter", required=True, help="an adapter, or several comma-separated whose deltas are averaged")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
-    ap.add_argument("--asr-adapter", required=True)
+    ap.add_argument("--asr-adapter", required=True,
+                    help="an adapter, or two comma-separated for two readings (saved as asr and asr2, in this order)")
     args = ap.parse_args(argv)
     out = Path(args.out)
 
-    tokenizer, llm = models.load_llm(args.llm, find_adapter(args.llm_adapter))
+    adapters = [find_adapter(s) for s in args.llm_adapter.split(",")]
+    if len(adapters) == 1:
+        tokenizer, llm = models.load_llm(args.llm, adapters[0])
+    else:
+        tokenizer, llm = models.load_llm(args.llm)
+        llm = merge_mean(llm, adapters)
     llm_params = models.count_parameters(llm)
     llm.half().save_pretrained(out / "llm", safe_serialization=True)
     tokenizer.save_pretrained(out / "llm")
@@ -43,15 +66,22 @@ def main(argv=None) -> None:
 
     from peft import PeftModel
     from transformers import AutoProcessor, WhisperForConditionalGeneration
-    adapter = find_adapter(args.asr_adapter)
-    whisper = WhisperForConditionalGeneration.from_pretrained(args.asr_model, dtype=torch.float16)
-    whisper = PeftModel.from_pretrained(whisper, adapter).merge_and_unload()
-    asr_params = sum(p.numel() for p in whisper.parameters())
-    whisper.save_pretrained(out / "asr", safe_serialization=True)
-    AutoProcessor.from_pretrained(adapter).save_pretrained(out / "asr")
+    asr_params = 0
+    for i, spec in enumerate(args.asr_adapter.split(",")):  # the second reading goes to asr2, in the training order
+        adapter = find_adapter(spec)
+        whisper = WhisperForConditionalGeneration.from_pretrained(args.asr_model, dtype=torch.float16)
+        whisper = PeftModel.from_pretrained(whisper, adapter).merge_and_unload()
+        asr_params += sum(p.numel() for p in whisper.parameters())
+        folder = out / ("asr" if i == 0 else f"asr{i + 1}")
+        whisper.save_pretrained(folder, safe_serialization=True)
+        AutoProcessor.from_pretrained(adapter).save_pretrained(folder)
+        del whisper
 
+    # Checksums, so that a downloaded copy (the one baked into the Docker image) can be shown to be the one checked here.
+    sums = {str(f.relative_to(out)): sha256(f) for f in sorted(out.rglob("*")) if f.is_file()}
+    (out / "sha256.json").write_text(json.dumps(sums, indent=1), encoding="utf-8")
     summary = {"llm": llm_params, "asr": asr_params, "total": llm_params["total"] + asr_params}
-    (out / "parameters.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "parameters.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")  # written last: the done marker
     print(json.dumps(summary), flush=True)
     if summary["total"] >= 6e9 or llm_params["total"] >= 5e9:
         raise SystemExit("over the parameter limit")
