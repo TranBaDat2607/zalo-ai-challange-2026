@@ -196,15 +196,56 @@ def final_call_policy(items: list):
     return ok
 
 
+_SYLLABLES = [c + v for c in "bdghklmnprstvx" for v in "aeiou"]
+
+
+def masked_names(item: dict, catalog: dict, rng) -> dict:
+    """{real tool name: made-up name} for every tool of the sample's installed apps (experiment E1, training only).
+
+    Each app and each tool gets a new word of two or three syllables, the same throughout the conversation, so the model
+    can tell the tools apart only by their descriptions and parameters, as it must for apps it has never seen.
+    sys.ask_missing_info keeps its name: it is the same in every sample.
+    """
+    used, out = set(), {}
+
+    def word() -> str:
+        while True:
+            w = "".join(rng.choice(_SYLLABLES) for _ in range(rng.randint(2, 3)))
+            if w not in used:
+                used.add(w)
+                return w
+
+    for app in item["context"]["installed_apps"]:
+        if app == "sys":
+            continue
+        fake = word()
+        for name in catalog:
+            if name.startswith(app + "."):
+                out[name] = f"{fake}.{word()}"
+    return out
+
+
+def renamer(mapping: dict):
+    """A function that rewrites every full tool name of ``mapping`` in a text (tool lines, descriptions that point to a
+    tool, calls, ask_missing_info's tool_name), or None for an empty mapping."""
+    if not mapping:
+        return None
+    pattern = re.compile(r"(?<![\w.])(" + "|".join(re.escape(n) for n in sorted(mapping, key=len, reverse=True)) + r")(?!\w)")
+    return lambda text: pattern.sub(lambda m: mapping[m.group(1)], text)
+
+
 def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False, max_len: int = 0,
-                        drop_prob: float = 0.0, rng=None, history_ok=None) -> tuple:
+                        drop_prob: float = 0.0, rng=None, history_ok=None, rename=None) -> tuple:
     """(ids, labels) of a gold conversation, built segment by segment exactly as the agent loop feeds it.
 
     ``tok`` maps text to token ids. Labels fall on the assistant turns of the latest request, and on history tool calls
     that ``history_ok`` accepts. Unrelated apps leave the tool list with probability ``drop_prob``, which makes training
     steps cheaper, and then one at a time while the conversation is longer than ``max_len``, so long samples still train
     on a T4. An out-of-scope sample keeps its list: dropping apps there could only make the "no tool" answer easier.
+    ``rename`` (from ``renamer``) rewrites every text before it is tokenized.
     """
+    if rename is not None:
+        tok = (lambda t, _tok=tok: _tok(rename(t)))
     removable = apps_to_drop(item) if item["label"]["tool_calls"] else []
     dropped = frozenset(a for a in removable if drop_prob and rng.random() < drop_prob)
     removable = [a for a in removable if a not in dropped]

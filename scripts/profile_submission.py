@@ -9,11 +9,12 @@ missing information, calls per sample, tools outside the installed apps, and whe
 import argparse
 import collections
 import json
+import os
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-DATA = REPO / "train+public_test"
+DATA = Path(os.environ.get("LIFEMATE_DATA", REPO / "train+public_test"))  # the folder that holds <split>/
 
 
 def main() -> None:
