@@ -11,7 +11,7 @@ import random
 import time
 from pathlib import Path
 
-from . import data
+from . import data, schedule
 
 
 def sample_folds(items: list, folds: int, seed: int) -> dict:
@@ -135,7 +135,8 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
 
     if eval_clips:
         report_wer()
-    deadline = time.monotonic() + args.max_hours * 3600
+    trained_from = time.monotonic()
+    deadline = trained_from + args.max_hours * 3600
     model.train()
     while step < total and time.monotonic() < deadline:
         epoch += 1
@@ -145,7 +146,8 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         for feats, ids in loader:
             if (ids[:, 0] == start).all():  # the model puts the start token back when it shifts the labels
                 ids = ids[:, 1:]
-            lr = args.lr * min(1.0, (step + 1) / warmup) * max(0.05, 1 - step / total)
+            used = 0.0 if args.no_time_decay else (time.monotonic() - trained_from) / max(1.0, deadline - trained_from)
+            lr = schedule.linear(step, warmup, total, args.lr, used)  # the decay ends at the deadline if that comes first
             for g in optim.param_groups:
                 g["lr"] = lr
             try:
@@ -208,6 +210,7 @@ def main(argv=None) -> None:
     ap.add_argument("--no-checkpointing", action="store_true")
     ap.add_argument("--spec-augment", type=float, default=0.05)
     ap.add_argument("--max-hours", type=float, default=3.0)
+    ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
     ap.add_argument("--seed", type=int, default=2026)
     args = ap.parse_args(argv)
 

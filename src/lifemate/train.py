@@ -21,11 +21,12 @@ from peft import LoraConfig, get_peft_model, set_peft_model_state_dict
 from safetensors.torch import load_file
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from . import data, models, prompts
+from . import data, models, prompts, schedule
 from .noise import ConfusionNoise
 from .prompts import encode_conversation
 
 _LIBC = ctypes.CDLL("libc.so.6")
+_BUNDLED_SYNTH = {"package": "synth_samples.jsonl", "held": "synth_held.jsonl"}  # in this package: public-only apps, held-out apps (E2)
 
 
 def rss_gb() -> float:
@@ -80,8 +81,12 @@ def main(argv=None) -> dict:
     ap.add_argument("--tool-drop", type=float, default=0.0, help="chance that an app the gold calls do not use leaves the tool list")
     ap.add_argument("--noisy-only", action="store_true", help="with --transcripts: skip the variant with gold transcripts")
     ap.add_argument("--label-history", action="store_true", help="also learn from history tool calls that match final-turn habits")
-    ap.add_argument("--synth", default=None, help="synthetic conversations: a JSONL file, or 'package' for the bundled one")
+    ap.add_argument("--synth", default=None, help="synthetic conversations, comma-separated: JSONL files, 'package' (public-only "
+                                                  "apps) or 'held' (the six held-out apps, experiment E2), both bundled")
+    ap.add_argument("--mask-names", type=float, default=0.0, help="E1: share of conversations whose app and tool names become made-up words")
     ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
+    ap.add_argument("--snapshot-epochs", default="", help="e.g. 1.0,1.5: also keep the adapter as adapter_e<mark> once past each mark")
+    ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
     ap.add_argument("--max-rss-gb", type=float, default=9.0, help="replace the process with a fresh one above this much RAM")
     ap.add_argument("--max-restarts", type=int, default=8)
     args = ap.parse_args(argv)
@@ -118,10 +123,16 @@ def main(argv=None) -> dict:
     history_ok = prompts.final_call_policy(items) if args.label_history else None
     tok = lambda t: tokenizer(t, add_special_tokens=False)["input_ids"]  # noqa: E731
 
+    mask_rng, masked = random.Random(args.seed + 7), []  # its own stream: without --mask-names nothing else changes
+
     def add(item: dict, texts: dict) -> None:
-        ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok)
+        rename = None
+        if args.mask_names and mask_rng.random() < args.mask_names:
+            rename = prompts.renamer(prompts.masked_names(item, catalog, mask_rng))
+        ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok, rename)
         if len(ids) <= args.max_seq_len:
             encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+            masked.append(rename is not None)
 
     for item in items:
         if noisy is None or not args.noisy_only:
@@ -132,8 +143,11 @@ def main(argv=None) -> dict:
     if args.synth:
         # Synthetic conversations cover apps train does not have, so the prompts need their tools too.
         catalog.update(data.load_catalog("public_test", data.find_root("public_test")))
-        path = Path(__file__).parent / "synth_samples.jsonl" if args.synth == "package" else Path(args.synth)
-        synth = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        synth = []
+        for spec in args.synth.split(","):
+            path = Path(__file__).parent / _BUNDLED_SYNTH[spec] if spec in _BUNDLED_SYNTH else Path(spec)
+            synth += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        print(f"synthetic conversations: {len(synth)} from {args.synth}", flush=True)
         noise = None
         if noisy is not None:
             pairs = [(ref, noisy[audio]) for i in items for audio, ref in prompts.gold_transcripts(i).items() if audio in noisy]
@@ -144,13 +158,12 @@ def main(argv=None) -> dict:
             add(item, {a: noise.apply(t, drop_rng) for a, t in texts.items()} if noise else texts)
     sizes = sorted(e[0].shape[1] for e in encoded)
     print(f"encoded {len(encoded)} conversations ({real} real) from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
+    if args.mask_names:
+        print(f"made-up tool names in {sum(masked)} of {len(masked)} conversations", flush=True)
 
     total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
     warmup = max(10, total_steps // 20)
-    def lr_at(step):
-        if step < warmup:
-            return args.lr * (step + 1) / warmup
-        return args.lr * 0.5 * (1 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))
+    snapshots = sorted(float(x) for x in args.snapshot_epochs.split(",") if x.strip())
 
     rng = random.Random(args.seed)
     step, seen, running, epoch, restarts, spent = 0, 0, 0.0, 0, 0, 0.0
@@ -167,6 +180,12 @@ def main(argv=None) -> dict:
         print(f"resumed at step {step}, restart {restarts}", flush=True)
     started = time.monotonic() - spent
     deadline = started + args.max_hours * 3600
+
+    def lr_at(step):
+        """Cosine to zero at total_steps, or at the deadline if that comes first."""
+        used = 0.0 if args.no_time_decay else (time.monotonic() - started) / max(1.0, deadline - started)
+        return schedule.cosine(step, warmup, total_steps, args.lr, used)
+
     model.train()
     done = False
     while not done:
@@ -207,6 +226,11 @@ def main(argv=None) -> dict:
                 running = 0.0
             if step % args.save_every == 0:  # a killed process must not lose hours of training
                 model.save_pretrained(out / "adapter")
+            for mark in snapshots:  # the folder is the record, so a restarted process does not save one twice
+                folder = out / f"adapter_e{mark:g}"
+                if seen >= mark * len(encoded) and not folder.exists():
+                    model.save_pretrained(folder)
+                    print(json.dumps({"snapshot": folder.name, "step": step, "epoch": round(seen / len(encoded), 3)}), flush=True)
             if step % 20 == 0:  # RAM creeps up over a run and two runs share one host, so hand freed pages back
                 gc.collect()
                 _LIBC.malloc_trim(0)

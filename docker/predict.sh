@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# LifeMate inference inside the image: reads the test split mounted at /data and writes /result/submission.jsonl
+# (one line per sample) and /result/timing.jsonl. Fully offline; both models are in /code/models.
+#   bash /code/predict.sh [DATA_DIR] [RESULT_DIR]
+set -euo pipefail
+DATA_DIR="${1:-/data}"
+RESULT_DIR="${2:-/result}"
+# The final agent flags, as validated (see README.md).
+SOLVE_FLAGS="--denoise"
+cd /code
+# One speech model, or two when the package holds a second reading (models/asr2); the order is the training order.
+ASR_DIRS=/code/models/asr
+if [ -d /code/models/asr2 ]; then ASR_DIRS="$ASR_DIRS,/code/models/asr2"; fi
+python -m lifemate.solve --data "$DATA_DIR" --out "$RESULT_DIR" --llm /code/models/llm --asr "$ASR_DIRS" $SOLVE_FLAGS
+# The rules name the output "result/submission.jsonl": also put it there, relative to the working directory.
+if [ "$(realpath -m "$RESULT_DIR")" != "/code/result" ]; then
+    mkdir -p /code/result
+    cp "$RESULT_DIR/submission.jsonl" "$RESULT_DIR/timing.jsonl" /code/result/
+fi

@@ -74,17 +74,76 @@ def unseen_reference(name: str, arguments: dict, catalog: dict, context: str):
     return None
 
 
-class Generator:
-    """Greedy decoding that keeps the KV cache between steps: each step only feeds what is new."""
+def name_params(spec: dict) -> set:
+    """Parameters that name something in words (a contact, a room, a title): strings that are not IDs, enums, dates or times."""
+    out = set()
+    for key, p in ((spec.get("parameters") or {}).get("properties") or {}).items():
+        desc = p.get("description") or ""
+        if p.get("type") != "string" or p.get("enum") or p.get("x-ref") or p.get("format") in ("date", "date-time", "time"):
+            continue
+        if "ISO-8601" in desc or desc.startswith("YYYY-MM-DD") or desc.startswith("HH:MM"):
+            continue
+        out.add(key)
+    return out
 
-    def __init__(self, tokenizer, model, max_new_tokens: int):
+
+def found_nothing(result: dict) -> bool:
+    """A read that ran and returned only empty lists."""
+    lists = [v for v in result.values() if isinstance(v, list)]
+    return bool(result.get("ok")) and bool(lists) and all(not v for v in lists)
+
+
+def broader_call(name: str, arguments: dict, result: dict, catalog: dict):
+    """Arguments of a wider read after an optional name filter found nothing, or None.
+
+    Search is a plain substring match, so a name said differently ("Cô Mai" for "Cô giáo Mai") or misheard finds
+    nothing. Without the filter the read lists everything (3 to 10 items on validation), and the model picks from the
+    list. One more read costs a little precision; a missing or wrong write costs the whole sample. Required filters,
+    dates and enums are left alone: an empty answer to "anything tomorrow?" is a real answer.
+    """
+    spec = (catalog or {}).get(name) or {}
+    if spec.get("kind") != "read" or not found_nothing(result):
+        return None
+    required = set((spec.get("parameters") or {}).get("required") or [])
+    drop = {k for k in name_params(spec) - required if isinstance(arguments.get(k), str)}
+    return {k: v for k, v in arguments.items() if k not in drop} if drop else None
+
+
+class Generator:
+    """Greedy decoding that keeps the KV cache between steps: each step only feeds what is new.
+
+    ``ask_bias`` lowers the logit of the first token of ``sys.ask_missing_info`` where a tool name starts. The model asks
+    when gold acts about three times as often as the reverse (24 against 7 of 386 validation samples), and the change is
+    deterministic, so greedy decoding stays reproducible.
+    """
+
+    def __init__(self, tokenizer, model, max_new_tokens: int, ask_bias: float = 0.0):
         import torch
         self.torch, self.tokenizer, self.model = torch, tokenizer, model
         self.max_new_tokens = max_new_tokens
         self.stop_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
+        self.ask_bias, self.flips = ask_bias, 0
+        # solve.py sets stop_at per sample: a step already running stops there, so no sample runs past the time limit.
+        # Validation leaves it at None and decodes exactly as before.
+        self.stop_at, self.cut = None, 0
+        self.name_prefix, self.sys_id = self.ask_tokens() if ask_bias else (None, None)
+        if ask_bias and self.sys_id is None:
+            print("ask bias disabled: no token boundary after '{\"name\":\"'", flush=True)
+            self.ask_bias = 0.0
 
     def encode(self, text: str) -> list:
         return self.tokenizer(text, add_special_tokens=False)["input_ids"]
+
+    def ask_tokens(self) -> tuple:
+        """(tokens of '{"name":"', first token of 'sys'), as the training text tokenizes a call.
+
+        Qwen3.5 gives '{"', 'name', '":"', 'sys', the same alone and inside a turn; 'system' is a different token.
+        """
+        ids = self.encode('{"name":"sys.ask_missing_info"')
+        for cut in range(1, len(ids)):
+            if self.tokenizer.decode(ids[:cut]) == '{"name":"':
+                return ids[:cut], ids[cut]
+        return None, None
 
     def generate(self, ids: list, cache, fed: int):
         """Returns (generated ids, cache, tokens the cache has seen). ``ids`` is the whole conversation so far."""
@@ -96,18 +155,32 @@ class Generator:
                 out = self.model(input_ids=torch.tensor([step], device=device), past_key_values=cache,
                                  use_cache=True, logits_to_keep=1)
                 cache, fed = out.past_key_values, fed + len(step)
-                token = int(out.logits[0, -1].argmax())
+                logits = out.logits[0, -1]
+                token = int(logits.argmax())
+                if self.ask_bias and token == self.sys_id and generated[-len(self.name_prefix):] == self.name_prefix:
+                    biased = logits.float().clone()
+                    biased[self.sys_id] -= self.ask_bias
+                    token = int(biased.argmax())
+                    self.flips += token != self.sys_id
                 generated.append(token)
                 if token == self.stop_id:
+                    break
+                if self.stop_at is not None and time.monotonic() > self.stop_at:  # after one token: callers read new[-1]
+                    self.cut += 1
                     break
                 step = [token]
         return generated, cache, fed
 
 
 def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False,
-              catalog: dict = None) -> dict:
-    """Calls ``env`` until the model stops. env.validate is free, so a rejected call never reaches the call log."""
-    stats = {"steps": 0, "repairs": 0, "max_prompt_tokens": 0, "stop": "done", "gen_tokens": 0, "turns": []}
+              catalog: dict = None, broaden: bool = False, max_broaden: int = 2) -> dict:
+    """Calls ``env`` until the model stops. env.validate is free, so a rejected call never reaches the call log.
+
+    With ``broaden``, a read whose name filter found nothing is followed by a wider read (``broader_call``), written into
+    the conversation as if the model had made it, at most ``max_broaden`` times per sample.
+    """
+    stats = {"steps": 0, "repairs": 0, "max_prompt_tokens": 0, "stop": "done", "gen_tokens": 0, "turns": [], "broadened": 0}
+    flips_before = getattr(gen, "flips", 0)
     ids = gen.encode(prompt + (prompts.THINK_OPEN if denoise else prompts.GEN_PREFIX))
     cache, fed = None, 0
     seen_calls = set()
@@ -134,6 +207,7 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
         arguments = tidy(name, arguments, catalog)
         check = env.validate(name, arguments)
         unseen = unseen_reference(name, arguments, catalog, context) if check["ok"] else None
+        wider = None
         if not check["ok"] or unseen:
             stats["repairs"] += 1
             if stats["repairs"] > repairs:
@@ -142,7 +216,7 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
             error = check["error"] if not check["ok"] else f"{unseen[0]}={unseen[1]} chưa có trong kết quả nào, hãy gọi tool đọc trước"
             result = {"ok": False, "error": error}
         else:
-            key = (name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
+            key = _call_key(name, arguments)
             if key in seen_calls:  # the same call twice is a loop, and it would only cost precision
                 stats["stop"] = "repeat"
                 break
@@ -152,12 +226,27 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
             if name == "sys.ask_missing_info":  # always the last call in gold: the agent waits for the user
                 stats["stop"] = "asked"
                 break
+            if broaden and stats["broadened"] < max_broaden and stats["steps"] < max_steps:
+                wider = broader_call(name, arguments, result, catalog)
         text = prompts.result_text(result)
         context += text
-        ids += gen.encode("\n" + prompts.turn("user", text) + prompts.GEN_PREFIX)
+        tail = "\n" + prompts.turn("user", text)
+        if wider is not None and _call_key(name, wider) not in seen_calls and env.validate(name, wider)["ok"]:
+            seen_calls.add(_call_key(name, wider))
+            wider_result = env.call(name, wider)
+            stats["steps"] += 1
+            stats["broadened"] += 1
+            context += prompts.result_text(wider_result)
+            tail += prompts.step_text(name, wider, wider_result)  # as if the model had made the call itself
+        ids += gen.encode(tail + prompts.GEN_PREFIX)
     else:
         stats["stop"] = "max_steps"
+    stats["ask_flips"] = getattr(gen, "flips", 0) - flips_before
     return stats
+
+
+def _call_key(name: str, arguments: dict) -> tuple:
+    return name, json.dumps(arguments, sort_keys=True, ensure_ascii=False)
 
 
 def load_transcripts(path: str) -> dict:
@@ -192,6 +281,29 @@ def merge_readings(texts: list) -> str:
     return " | ".join(out)
 
 
+def resolve_adapter(spec: str) -> str:
+    """'auto:fold_dn' picks the adapter under /kaggle/input whose path contains that run name; a path stays as it is."""
+    if not spec.startswith("auto"):
+        return spec
+    wanted = spec[5:]
+    found = [str(d) for d in data.walk_input("adapter_config.json") if not wanted or f"/{wanted}/" in str(d) + "/"]
+    print("adapters found:", found, flush=True)
+    if not found:
+        raise SystemExit(f"no adapter matches {spec}")
+    return found[0]
+
+
+def load_adapted(llm: str, adapter: str = None):
+    """The LLM with one adapter merged in, or with the mean of several (comma-separated), exactly as export_models makes it."""
+    from . import models
+    paths = [a for a in (adapter or "").split(",") if a]
+    if len(paths) <= 1:
+        return models.load_llm(llm, paths[0] if paths else None)
+    from .export_models import merge_mean
+    tokenizer, model = models.load_llm(llm)
+    return tokenizer, merge_mean(model, paths)
+
+
 def worker(args) -> None:
     from . import models, scorer
     import torch
@@ -208,10 +320,10 @@ def worker(args) -> None:
         items = items[: args.limit]
     items = items[args.shard::args.shards]
 
-    tokenizer, model = models.load_llm(args.llm, args.adapter)
+    tokenizer, model = load_adapted(args.llm, args.adapter)
     model.eval()
     print("llm parameters", models.count_parameters(model), flush=True)
-    gen = Generator(tokenizer, model, args.max_new_tokens)
+    gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias)
     transcripts = None if args.transcripts == "gold" else load_transcripts(args.transcripts)
     out = Path(args.out)
     with open(out / f"submission.{args.shard}.jsonl", "w", encoding="utf-8") as fout, \
@@ -221,7 +333,7 @@ def worker(args) -> None:
             env = tool_env(args.split, item["id"], root=root)  # exactly one per sample
             texts = prompts.gold_transcripts(item) if transcripts is None else transcripts
             stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
-                              denoise=args.denoise, catalog=catalog)
+                              denoise=args.denoise, catalog=catalog, broaden=args.broaden_search)
             calls, state_hash = env.get_tool_calls(), env.get_state_hash()
             fout.write(json.dumps({"id": item["id"], "tool_calls": calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
             fout.flush()
@@ -256,7 +368,9 @@ def merge(args) -> dict:
     metrics = {"split": args.split, "samples": len(rows), "llm": args.llm, "adapter": args.adapter,
                "transcripts": args.transcripts, "seconds_mean": sum(seconds) / max(len(seconds), 1),
                "seconds_max": seconds[-1] if seconds else None, "over_30s": sum(s > 30 for s in seconds),
-               "stops": {s: sum(r["stop"] == s for r in rows) for s in {r["stop"] for r in rows}}}
+               "stops": {s: sum(r["stop"] == s for r in rows) for s in {r["stop"] for r in rows}},
+               "broaden_search": getattr(args, "broaden_search", False), "ask_bias": getattr(args, "ask_bias", 0.0),
+               "broadened": sum(r.get("broadened", 0) for r in rows), "ask_flips": sum(r.get("ask_flips", 0) for r in rows)}
     if rows and "score" in rows[0]:
         metrics["score"] = 100 * sum(r["score"] for r in rows) / len(rows)
         metrics["hash_ok_pct"] = 100 * sum(r["hash_ok"] for r in rows) / len(rows)
@@ -280,18 +394,15 @@ def main(argv=None) -> None:
     ap.add_argument("--budget-s", type=float, default=25.0, help="no new step after this long; the limit is 30 s")
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--denoise", action="store_true")
+    ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
+    ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
     ap.add_argument("--gpus", type=int, default=2)
     ap.add_argument("--shard", type=int, default=-1)
     ap.add_argument("--shards", type=int, default=1)
     args, _ = ap.parse_known_args(argv)
     Path(args.out).mkdir(parents=True, exist_ok=True)
-    if args.adapter and args.adapter.startswith("auto"):  # "auto:fold_dn" picks the adapter whose path contains that run name
-        wanted = args.adapter[5:]
-        found = [str(d) for d in data.walk_input("adapter_config.json") if not wanted or f"/{wanted}/" in str(d) + "/"]
-        print("adapters found:", found, flush=True)
-        if not found:
-            raise SystemExit(f"no adapter matches {args.adapter}")
-        args.adapter = found[0]
+    if args.adapter:  # comma-separated: a soup, the mean of their deltas
+        args.adapter = ",".join(resolve_adapter(a) for a in args.adapter.split(","))
     if args.shard >= 0:
         worker(args)
         if args.shards == 1:
