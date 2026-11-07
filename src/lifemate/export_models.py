@@ -48,7 +48,8 @@ def main(argv=None) -> None:
     ap.add_argument("--llm-adapter", required=True, help="an adapter, or several comma-separated whose deltas are averaged")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
     ap.add_argument("--asr-adapter", required=True,
-                    help="an adapter, or two comma-separated for two readings (saved as asr and asr2, in this order)")
+                    help="an adapter, or two comma-separated for two readings (saved as asr and asr2, in this order); "
+                         "adapters joined by '+' are averaged into one reading")
     args = ap.parse_args(argv)
     out = Path(args.out)
 
@@ -64,17 +65,17 @@ def main(argv=None) -> None:
     del llm
     torch.cuda.empty_cache()
 
-    from peft import PeftModel
     from transformers import AutoProcessor, WhisperForConditionalGeneration
+    from .asr import merge_adapters
     asr_params = 0
     for i, spec in enumerate(args.asr_adapter.split(",")):  # the second reading goes to asr2, in the training order
-        adapter = find_adapter(spec)
+        adapters = [find_adapter(s) for s in spec.split("+")]  # "a+b+c": one reading, the mean of the three deltas
         whisper = WhisperForConditionalGeneration.from_pretrained(args.asr_model, dtype=torch.float16)
-        whisper = PeftModel.from_pretrained(whisper, adapter).merge_and_unload()
+        whisper = merge_adapters(whisper, adapters)
         asr_params += sum(p.numel() for p in whisper.parameters())
         folder = out / ("asr" if i == 0 else f"asr{i + 1}")
         whisper.save_pretrained(folder, safe_serialization=True)
-        AutoProcessor.from_pretrained(adapter).save_pretrained(folder)
+        AutoProcessor.from_pretrained(adapters[0]).save_pretrained(folder)
         del whisper
 
     # Checksums, so that a downloaded copy (the one baked into the Docker image) can be shown to be the one checked here.

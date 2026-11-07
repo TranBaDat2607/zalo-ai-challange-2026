@@ -38,8 +38,11 @@ def wer_against_gold(items: list, texts: dict) -> float:
 
 def worker(args) -> None:
     from . import asr
+    from .infer import resolve_adapter
 
-    backend = asr.load_with_adapter(args.model, args.adapter)
+    # "auto:a+auto:b": each adapter is looked up under /kaggle/input, then their deltas are averaged (asr.Whisper)
+    adapter = "+".join(resolve_adapter(a) for a in args.adapter.split("+")) if args.adapter else None
+    backend = asr.load_with_adapter(args.model, adapter)
     for split in args.splits:
         root = data.find_root(split)
         items = data.load_split(split, root)
