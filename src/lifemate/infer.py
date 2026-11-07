@@ -173,18 +173,25 @@ class Generator:
 
 
 def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False,
-              catalog: dict = None, broaden: bool = False, max_broaden: int = 2) -> dict:
+              catalog: dict = None, broaden: bool = False, max_broaden: int = 2, relisten=None) -> dict:
     """Calls ``env`` until the model stops. env.validate is free, so a rejected call never reaches the call log.
 
     With ``broaden``, a read whose name filter found nothing is followed by a wider read (``broader_call``), written into
     the conversation as if the model had made it, at most ``max_broaden`` times per sample.
+
+    ``relisten(reads)`` (method A, second pass) is called after each read while nothing has been written, with every
+    (name, arguments, result) read so far. When it returns a new prompt (the request decoded again with names from those
+    results), the agent starts again from that prompt, once. A call it repeats gets its earlier result back without a
+    second call to ``env``, so the call log holds each call once.
     """
-    stats = {"steps": 0, "repairs": 0, "max_prompt_tokens": 0, "stop": "done", "gen_tokens": 0, "turns": [], "broadened": 0}
+    stats = {"steps": 0, "repairs": 0, "max_prompt_tokens": 0, "stop": "done", "gen_tokens": 0, "turns": [], "broadened": 0,
+             "relistened": 0}
     flips_before = getattr(gen, "flips", 0)
     ids = gen.encode(prompt + (prompts.THINK_OPEN if denoise else prompts.GEN_PREFIX))
     cache, fed = None, 0
     seen_calls = set()
     context = prompt
+    reads, wrote, memo = [], False, {}
     while stats["steps"] < max_steps:
         if time.monotonic() > deadline:
             stats["stop"] = "budget"
@@ -221,11 +228,27 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
                 stats["stop"] = "repeat"
                 break
             seen_calls.add(key)
-            result = env.call(name, arguments)
-            stats["steps"] += 1
+            if key in memo:  # made before the request was heard again: the same result, and no second entry in the log
+                result = memo[key]
+            else:
+                result = env.call(name, arguments)
+                memo[key] = result
+                stats["steps"] += 1
             if name == "sys.ask_missing_info":  # always the last call in gold: the agent waits for the user
                 stats["stop"] = "asked"
                 break
+            if (catalog or {}).get(name, {}).get("kind") != "read":
+                wrote = True
+            elif relisten is not None and not wrote and not stats["relistened"] and time.monotonic() < deadline:
+                reads.append((name, arguments, result))
+                again = relisten(reads)
+                if again is not None:
+                    prompt, stats["relisten_text"] = again
+                    stats["relistened"] += 1
+                    stats["turns"].append("[relisten]")
+                    ids = gen.encode(prompt + (prompts.THINK_OPEN if denoise else prompts.GEN_PREFIX))
+                    cache, fed, context, seen_calls = None, 0, prompt, set()
+                    continue
             if broaden and stats["broadened"] < max_broaden and stats["steps"] < max_steps:
                 wider = broader_call(name, arguments, result, catalog)
         text = prompts.result_text(result)
@@ -247,6 +270,31 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
 
 def _call_key(name: str, arguments: dict) -> tuple:
     return name, json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+
+
+def make_relisten(backend, item: dict, texts: dict, catalog: dict, audio_path: str):
+    """The second pass of method A for one sample: decode the latest request again with Whisper's prompt holding the
+    phrases of the agent's own read results (and of the profile and earlier turns) that sound like the current text."""
+    from . import asr_context as C
+    from .asr_ctx_eval import BUDGET, LIMIT, SINGLE_THRESHOLD, THRESHOLD
+    pool = C.turn_pools(item)[-1]
+    current = texts[item["audio"]]
+    words = lambda t: re.findall(r"[^\W_]+", t)  # noqa: E731  (case kept: names must match the address book)
+
+    def relisten(reads: list):
+        found = C.read_results([{"name": n, "arguments": a} for n, a, _ in reads], [r for _, _, r in reads], catalog)
+        if not found:
+            return None
+        phrases = C.fit_tokens(C.select(C.merge(pool, found), current, THRESHOLD, SINGLE_THRESHOLD, LIMIT),
+                               backend.processor.tokenizer, BUDGET)
+        if not phrases:
+            return None
+        new = backend.transcribe([audio_path], 1, [C.prompt_text(phrases)])[0]
+        if not new or words(new) == words(current):
+            return None
+        return prompts.prompt_text(item, {**texts, item["audio"]: new}, catalog), new
+
+    return relisten
 
 
 def load_transcripts(path: str) -> dict:
@@ -325,6 +373,13 @@ def worker(args) -> None:
     print("llm parameters", models.count_parameters(model), flush=True)
     gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias)
     transcripts = None if args.transcripts == "gold" else load_transcripts(args.transcripts)
+    fold_of, backend, loaded = {}, None, None
+    if args.relisten_asr:  # method A's second pass; with '{fold}', each sample uses the fold model that never saw it
+        from . import asr
+        if "{fold}" in args.relisten_asr:
+            from .asr_train import sample_folds
+            fold_of = sample_folds(data.load_split("train", data.find_root("train")), args.relisten_folds, args.relisten_seed)
+            items = sorted(items, key=lambda i: fold_of[i["id"]])
     out = Path(args.out)
     with open(out / f"submission.{args.shard}.jsonl", "w", encoding="utf-8") as fout, \
             open(out / f"detail.{args.shard}.jsonl", "w", encoding="utf-8") as fdet:
@@ -332,8 +387,16 @@ def worker(args) -> None:
             start = time.monotonic()
             env = tool_env(args.split, item["id"], root=root)  # exactly one per sample
             texts = prompts.gold_transcripts(item) if transcripts is None else transcripts
+            relisten = None
+            if args.relisten_asr:
+                want = args.relisten_asr.replace("{fold}", str(fold_of.get(item["id"], "")))
+                if want != loaded:
+                    backend = None
+                    torch.cuda.empty_cache()
+                    backend, loaded = asr.Whisper(args.asr_model, adapter=resolve_adapter(want)), want
+                relisten = make_relisten(backend, item, texts, catalog, str(Path(root) / args.split / item["audio"]))
             stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
-                              denoise=args.denoise, catalog=catalog, broaden=args.broaden_search)
+                              denoise=args.denoise, catalog=catalog, broaden=args.broaden_search, relisten=relisten)
             calls, state_hash = env.get_tool_calls(), env.get_state_hash()
             fout.write(json.dumps({"id": item["id"], "tool_calls": calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
             fout.flush()
@@ -396,6 +459,10 @@ def main(argv=None) -> None:
     ap.add_argument("--denoise", action="store_true")
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
+    ap.add_argument("--relisten-asr", default="", help="method A pass 2: Whisper adapter ('{fold}' = the sample's fold model)")
+    ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
+    ap.add_argument("--relisten-folds", type=int, default=3)
+    ap.add_argument("--relisten-seed", type=int, default=2026)
     ap.add_argument("--gpus", type=int, default=2)
     ap.add_argument("--shard", type=int, default=-1)
     ap.add_argument("--shards", type=int, default=1)

@@ -194,7 +194,8 @@ def cmd_collect(args) -> None:
     dest = REPO / "outputs" / args.name
     dest.mkdir(parents=True, exist_ok=True)
     extra = ["--file-pattern", args.pattern] if args.pattern else []
-    kaggle("kernels", "output", kernel_ref(args.name), "-p", str(dest), "-o", *extra)
+    # The listing is paged; at the default 20 per page a run with thousands of files came back with one file.
+    kaggle("kernels", "output", kernel_ref(args.name), "-p", str(dest), "-o", "--page-size", "200", *extra)
     print(dest)
 
 
