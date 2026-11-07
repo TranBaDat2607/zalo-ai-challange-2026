@@ -4,6 +4,12 @@
 
 A run with --plan k trains on every fold except k and transcribes fold k, so the LLM can train on realistic ASR errors.
 --plan full trains on all samples and transcribes public test. Only train.jsonl and the audio are read.
+
+--context trains with Whisper context prompts (method A, log.md 5 Nov 2026): each clip gets the phrases that
+``asr_context`` picks from what the agent can see before it, matched against a first-pass transcript (--first-pass,
+the exp7 out-of-fold texts), sometimes none (--prompt-drop). The held-out fold is then decoded by ``asr_ctx_eval``.
+
+Extra copies to average (log.md 6 Nov 2026) keep exp7's folds with --fold-seed 2026 and change the batch order with --seed.
 """
 import argparse
 import json
@@ -35,9 +41,94 @@ class Collate:
 
     def __call__(self, batch: list):
         from .asr import log_mel, read_audio
-        feats = log_mel(self.processor.feature_extractor, [read_audio(str(self.root / a)) for a, _ in batch])
+        feats = log_mel(self.processor.feature_extractor, [read_audio(str(self.root / c[0])) for c in batch])
+        if len(batch[0]) == 3:  # (audio, text, prompt): context training
+            return (feats, *self.with_prompts(batch))
         labels = self.processor.tokenizer([t for _, t in batch], return_tensors="pt", padding=True, truncation=True, max_length=220)
         return feats, labels.input_ids.masked_fill(labels.attention_mask == 0, -100)
+
+    def with_prompts(self, batch: list):
+        """Decoder inputs and labels: <|startofprev|> prompt <|startoftranscript|> <|vi|> ... text <|endoftext|>.
+
+        The loss skips the prompt, exactly as Whisper was pre-trained; without a prompt this equals the plain path.
+        """
+        import torch
+        from .asr import PROMPT_TOKENS
+        tok = self.processor.tokenizer
+        prev = tok.convert_tokens_to_ids("<|startofprev|>")
+        rows, skips = [], []
+        for _, text, prompt in batch:
+            ids = tok(text, truncation=True, max_length=220).input_ids
+            head = [prev] + tok.encode(" " + prompt, add_special_tokens=False)[:PROMPT_TOKENS] if prompt else []
+            rows.append(head + ids)
+            skips.append(len(head))
+        width = max(len(r) for r in rows) - 1
+        dec = torch.full((len(rows), width), tok.eos_token_id, dtype=torch.long)
+        lab = torch.full((len(rows), width), -100, dtype=torch.long)
+        for n, (row, skip) in enumerate(zip(rows, skips)):
+            dec[n, :len(row) - 1] = torch.tensor(row[:-1])
+            lab[n, skip:len(row) - 1] = torch.tensor(row[skip + 1:])
+        return dec, lab
+
+
+def pick_prompts(clips: list, rng: random.Random, drop: float, reads_share: float) -> list:
+    """(audio, text, prompt) for one epoch: no prompt with probability ``drop``; for a latest request, the prompt with
+    the gold path's read results with probability ``reads_share``, else the one from earlier turns only."""
+    out = []
+    for audio, text, prompts in clips:
+        prompt = ""
+        if rng.random() >= drop:
+            prompt = prompts["reads"] if prompts.get("reads") is not None and rng.random() < reads_share else prompts["ctx"]
+        out.append((audio, text, prompt))
+    return out
+
+
+def context_prompts(items: list, first_pass: dict, catalog: dict, tokenizer) -> dict:
+    """{audio: {"ctx": prompt, "reads": prompt or None}} chosen against the first-pass transcripts, as at inference."""
+    from . import asr_context as C
+    from .asr_ctx_eval import BUDGET, LIMIT, SINGLE_THRESHOLD, THRESHOLD
+
+    def prompt(pool, text):
+        return C.prompt_text(C.fit_tokens(C.select(pool, text, THRESHOLD, SINGLE_THRESHOLD, LIMIT), tokenizer, BUDGET))
+
+    out = {}
+    for item in items:
+        clips = clips_of(item)
+        reads = C.read_results(item["label"]["tool_calls"], item["label"].get("tool_results") or [], catalog)
+        for n, ((audio, _), pool) in enumerate(zip(clips, C.turn_pools(item))):
+            first = first_pass[audio]
+            out[audio] = {"ctx": prompt(pool, first), "reads": prompt(C.merge(pool, reads), first) if n == len(clips) - 1 else None}
+    return out
+
+
+def synth_prompts(synth: list, items: list, catalog: dict, tokenizer, first_pass: dict, seed: int) -> dict:
+    """Context prompts for synthetic clips (combination C), built like a real clip's: the pool of the clip it was made
+    from, plus the values inserted into it with the chance a real misheard name has of being visible (0.3 from earlier
+    turns, 0.6 once read results are in), matched against the filter's base-model transcript."""
+    from . import asr_context as C
+    from .asr_ctx_eval import BUDGET, LIMIT, SINGLE_THRESHOLD, THRESHOLD
+
+    def prompt(pool, text):
+        return C.prompt_text(C.fit_tokens(C.select(pool, text, THRESHOLD, SINGLE_THRESHOLD, LIMIT), tokenizer, BUDGET))
+
+    sources = {}
+    for item in items:
+        clips = clips_of(item)
+        reads = C.read_results(item["label"]["tool_calls"], item["label"].get("tool_results") or [], catalog)
+        for n, ((audio, _), pool) in enumerate(zip(clips, C.turn_pools(item))):
+            sources[audio] = (pool, C.merge(pool, reads) if n == len(clips) - 1 else None)
+    rng = random.Random(seed)
+    out = {}
+    for c in synth:
+        pool, with_reads = sources.get(c["source"], ({}, None))
+        new = {}
+        for value in c.get("new", []):
+            C._add(new, value, "read")
+        first = first_pass.get(c["id"]) or c["text"]
+        ctx_pool = C.merge(pool, new) if rng.random() < 0.3 else pool
+        reads_pool = None if with_reads is None else (C.merge(with_reads, new) if rng.random() < 0.6 else with_reads)
+        out[c["id"]] = {"ctx": prompt(ctx_pool, first), "reads": None if reads_pool is None else prompt(reads_pool, first)}
+    return out
 
 
 def make_batches(clips: list, batch_size: int, rng: random.Random) -> list:
@@ -55,7 +146,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     import torch
     from transformers import AutoProcessor, WhisperForConditionalGeneration
 
-    from .asr import enable_short_context, greedy_decode, log_mel, read_audio, restore_full_context, token_limits
+    from .asr import PROMPT_TOKENS, enable_short_context, greedy_decode, log_mel, read_audio, restore_full_context, token_limits
     from .asr_eval import edit_distance, normal_tokens
 
     out = Path(args.out) / tag
@@ -90,6 +181,15 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     tokenizer = processor.tokenizer
     prompt, eos, start = tokenizer.prefix_tokens, tokenizer.eos_token_id, base.config.decoder_start_token_id
 
+    prev = tokenizer.convert_tokens_to_ids("<|startofprev|>")
+
+    def start_of(clip):
+        """Context runs are scored with the prompt the clip gets at inference: reads for a latest request, else earlier turns."""
+        if len(clip) < 3:
+            return list(prompt)
+        text = clip[2]["reads"] if clip[2].get("reads") is not None else clip[2]["ctx"]
+        return [prev] + tokenizer.encode(" " + text, add_special_tokens=False)[:PROMPT_TOKENS] + list(prompt) if text else list(prompt)
+
     def evaluate(clips, batch_size=16):
         model.eval()
         base.config.use_cache = True
@@ -97,11 +197,11 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         order = sorted(range(len(clips)), key=lambda i: len(clips[i][1]))
         for begin in range(0, len(order), batch_size):
             part = [clips[i] for i in order[begin:begin + batch_size]]
-            audio = [read_audio(str(root / a)) for a, _ in part]
+            audio = [read_audio(str(root / c[0])) for c in part]
             feats = log_mel(processor.feature_extractor, audio).to("cuda", dtype=dtype)
             with torch.autocast("cuda", dtype=torch.float16):
-                ids = greedy_decode(base, feats, prompt, eos, token_limits(audio))
-            for (_, ref), text in zip(part, processor.batch_decode(ids, skip_special_tokens=True)):
+                ids = greedy_decode(base, feats, [start_of(c) for c in part], eos, token_limits(audio))
+            for (_, ref, *_), text in zip(part, processor.batch_decode(ids, skip_special_tokens=True)):
                 r, h = normal_tokens(ref), normal_tokens(text.strip())
                 errors += edit_distance(r, h)
                 words += len(r)
@@ -109,10 +209,11 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         base.config.use_cache = False
         return 100 * errors / max(words, 1)
 
-    def backward(feats, ids) -> float:
+    def backward(feats, ids, dec=None) -> float:
         """A function, so that the graph of a step that runs out of memory dies with its frame."""
+        extra = {} if dec is None else {"decoder_input_ids": dec.to("cuda")}
         with torch.autocast("cuda", dtype=torch.float16):
-            loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda")).loss
+            loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda"), **extra).loss
         scaler.scale(loss).backward()
         return loss.item()
 
@@ -141,17 +242,22 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     while step < total and time.monotonic() < deadline:
         epoch += 1
         running, count = 0.0, 0
-        loader = torch.utils.data.DataLoader(make_batches(train_clips, args.batch_size, rng), batch_size=None, num_workers=2,
+        epoch_clips = pick_prompts(train_clips, rng, args.prompt_drop, args.reads_share) if args.context else train_clips
+        loader = torch.utils.data.DataLoader(make_batches(epoch_clips, args.batch_size, rng), batch_size=None, num_workers=2,
                                              collate_fn=collate, prefetch_factor=4)
-        for feats, ids in loader:
-            if (ids[:, 0] == start).all():  # the model puts the start token back when it shifts the labels
-                ids = ids[:, 1:]
+        for feats, *rest in loader:
+            if len(rest) == 2:  # context training: decoder inputs and labels come ready
+                dec, ids = rest
+            else:
+                dec, ids = None, rest[0]
+                if (ids[:, 0] == start).all():  # the model puts the start token back when it shifts the labels
+                    ids = ids[:, 1:]
             used = 0.0 if args.no_time_decay else (time.monotonic() - trained_from) / max(1.0, deadline - trained_from)
             lr = schedule.linear(step, warmup, total, args.lr, used)  # the decay ends at the deadline if that comes first
             for g in optim.param_groups:
                 g["lr"] = lr
             try:
-                value = backward(feats, ids)
+                value = backward(feats, ids, dec)
             except torch.cuda.OutOfMemoryError:  # one very long batch must not cost the whole run
                 value = None
             if value is None:  # outside the except block: the failed step's graph is gone by now
@@ -212,6 +318,14 @@ def main(argv=None) -> None:
     ap.add_argument("--max-hours", type=float, default=3.0)
     ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--fold-seed", type=int, default=None,
+                    help="seed of the fold split (default --seed); 2026 keeps exp7's folds while --seed changes the batch order")
+    ap.add_argument("--context", action="store_true", help="train with context prompts (method A)")
+    ap.add_argument("--first-pass", default="auto:medium_train.json", help="out-of-fold transcripts the prompts are matched against")
+    ap.add_argument("--prompt-drop", type=float, default=0.2, help="share of clips trained without a prompt")
+    ap.add_argument("--reads-share", type=float, default=0.5, help="latest requests: share given the prompt with read results")
+    ap.add_argument("--synth", action="store_true", help="add synthetic clips (method B) from synth_manifest_*.json under /kaggle/input")
+    ap.add_argument("--synth-keep", default="", help="synth_keep.json of synth_filter (a path, or auto:<name> under /kaggle/input): only these synthetic clips")
     args = ap.parse_args(argv)
 
     Path(args.out).mkdir(parents=True, exist_ok=True)
@@ -219,17 +333,53 @@ def main(argv=None) -> None:
     root_dir = data.find_root("train")
     root = Path(root_dir) / "train"
     items = data.load_split("train", root_dir)
-    folds = sample_folds(items, args.folds, args.seed)
+    folds = sample_folds(items, args.folds, args.seed if args.fold_seed is None else args.fold_seed)
+    clip_list = clips_of
+    if args.context:
+        from transformers import AutoTokenizer
+
+        from .infer import load_transcripts
+        prompts = context_prompts(items, load_transcripts(args.first_pass), data.load_catalog("train", root_dir),
+                                  AutoTokenizer.from_pretrained(args.model))
+        clip_list = lambda item: [(a, t, prompts[a]) for a, t in clips_of(item)]  # noqa: E731
+        shown = sum(bool(p["ctx"]) for p in prompts.values())
+        print(f"context prompts: {len(prompts)} clips, {shown} with a non-empty earlier-turns prompt", flush=True)
     if fold >= 0:
-        train_clips = [c for i in items if folds[i["id"]] != fold for c in clips_of(i)]
-        eval_clips = [c for i in items if folds[i["id"]] == fold for c in clips_of(i)]
+        train_clips = [c for i in items if folds[i["id"]] != fold for c in clip_list(i)]
+        eval_clips = [c for i in items if folds[i["id"]] == fold for c in clip_list(i)]
     else:
-        train_clips, eval_clips = [c for i in items for c in clips_of(i)], []
+        train_clips, eval_clips = [c for i in items for c in clip_list(i)], []
+    if args.synth:  # method B: synthetic clips of the other folds only; they are never evaluated
+        from .synth_filter import load_manifests
+        synth = load_manifests()
+        if args.synth_keep.startswith("auto:"):  # the filter's output from an attached dataset or kernel
+            name = args.synth_keep[len("auto:"):]
+            args.synth_keep = str(next(data.walk_input(name)) / name)
+            print("synth keep list:", args.synth_keep, flush=True)
+        if args.synth_keep:
+            kept = set(json.loads(Path(args.synth_keep).read_text(encoding="utf-8"))["keep"])
+            synth = [c for c in synth if c["id"] in kept]
+        synth = [c for c in synth if c["fold"] != fold]
+        if args.context:  # combination C: synthetic clips get prompts built like real ones
+            from transformers import AutoTokenizer
+            hyp = json.loads(Path(args.synth_keep).read_text(encoding="utf-8")).get("hyp", {}) if args.synth_keep else {}
+            sp = synth_prompts(synth, items, data.load_catalog("train", root_dir), AutoTokenizer.from_pretrained(args.model),
+                               hyp, args.seed)
+            train_clips += [(c["path"], c["text"], sp[c["id"]]) for c in synth]
+        else:
+            train_clips += [(c["path"], c["text"]) for c in synth]
+        print(f"synthetic clips added: {len(synth)} (folds other than {fold})", flush=True)
     random.Random(args.seed).shuffle(eval_clips)
     tag = f"fold{fold}" if fold >= 0 else "full"
     print(tag, "train clips", len(train_clips), "eval clips", len(eval_clips), flush=True)
     best = train_one(args, train_clips, eval_clips, root, tag)
-    if eval_clips:
+    if eval_clips and args.context:  # the three passes of method A on the held-out fold, with this fold's model
+        from . import asr
+        from .asr_ctx_eval import fold_clips, run_fold
+        backend = asr.Whisper(args.model, adapter=str(best))
+        run_fold(backend, fold_clips(items, folds, fold, data.load_catalog("train", root_dir)), root, Path(args.out),
+                 tag, args.batch_size_eval)
+    elif eval_clips:
         texts = transcribe_with(best, args, [a for a, _ in eval_clips], root)
         (Path(args.out) / f"oof_{fold}.json").write_text(json.dumps(texts, ensure_ascii=False, indent=0), encoding="utf-8")
     else:
