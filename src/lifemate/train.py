@@ -39,6 +39,52 @@ def rss_gb() -> float:
 _TARGETS = r"^(?!.*(visual|vision)).*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$"
 
 
+FLA_VERSION = "0.5.2"  # flash-linear-attention and fla-core, July 2026
+
+
+def enable_fla(folder: str) -> None:
+    """Make flash-linear-attention importable for this process only, before transformers builds Qwen3.5.
+
+    transformers picks FLA's chunked gated-delta-rule kernel at import time when the ``fla`` package is importable, and
+    its reference PyTorch loop otherwise. The package goes into a private folder on sys.path (not site-packages), so the
+    validation and test processes keep the reference path that the Docker image runs. A failed install only costs speed.
+    """
+    import importlib
+    import subprocess
+    target = Path(folder)
+    if not (target / "fla").is_dir():
+        res = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "--target", str(target),
+                              f"fla-core=={FLA_VERSION}", f"flash-linear-attention=={FLA_VERSION}"])
+        if res.returncode:
+            print(f"flash-linear-attention install failed (exit {res.returncode}); training on the reference path", flush=True)
+            return
+    sys.path.insert(0, str(target))
+    try:
+        fla = importlib.import_module("fla")
+        importlib.import_module("fla.ops.gated_delta_rule")
+    except Exception as e:  # noqa: BLE001
+        sys.path.remove(str(target))
+        print(f"flash-linear-attention import failed ({type(e).__name__}: {e}); training on the reference path", flush=True)
+        return
+    print(f"flash-linear-attention {getattr(fla, '__version__', '?')} from {fla.__file__}", flush=True)
+
+
+def linear_attention_backend() -> str:
+    """Which chunked gated-delta-rule function transformers bound for Qwen3.5 (it decides once, at import)."""
+    try:
+        import transformers.models.qwen3_5.modeling_qwen3_5 as mq
+    except ImportError:
+        return "unknown (no qwen3_5 module)"
+    for cell in getattr(mq.torch_chunk_gated_delta_rule, "__closure__", None) or ():
+        try:
+            value = cell.cell_contents
+        except ValueError:
+            continue
+        if callable(value) and str(getattr(value, "__module__", "")).startswith("fla"):
+            return f"flash-linear-attention ({value.__module__})"
+    return "reference PyTorch"
+
+
 def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> float:
     """Backpropagates the assistant-turn loss and returns its value.
 
@@ -84,13 +130,19 @@ def main(argv=None) -> dict:
     ap.add_argument("--synth", default=None, help="synthetic conversations, comma-separated: JSONL files, 'package' (public-only "
                                                   "apps) or 'held' (the six held-out apps, experiment E2), both bundled")
     ap.add_argument("--mask-names", type=float, default=0.0, help="E1: share of conversations whose app and tool names become made-up words")
+    ap.add_argument("--notes", default=None, help="worked notes after the restated request (needs --denoise): a JSONL file of "
+                                                  "{id, note}, or 'package' for the bundled notes.jsonl")
     ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
     ap.add_argument("--snapshot-epochs", default="", help="e.g. 1.0,1.5: also keep the adapter as adapter_e<mark> once past each mark")
     ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
     ap.add_argument("--max-rss-gb", type=float, default=9.0, help="replace the process with a fresh one above this much RAM")
     ap.add_argument("--max-restarts", type=int, default=8)
+    ap.add_argument("--fla", default="", help="speed only: install flash-linear-attention into this folder and train with its "
+                                              "linear-attention kernels (same maths; inference processes never load it)")
     args = ap.parse_args(argv)
 
+    if args.fla:
+        enable_fla(args.fla)
     models.seed_everything(args.seed)
     root = data.find_root("train")
     items = data.load_split("train", root)
@@ -106,6 +158,8 @@ def main(argv=None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     tokenizer, model = models.load_llm(args.llm)
     print("parameters", models.count_parameters(model), flush=True)
+    if args.fla:
+        print("linear attention kernels:", linear_attention_backend(), flush=True)
     model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=args.lora_r, lora_dropout=0.05,
                                              target_modules=_TARGETS, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
@@ -124,15 +178,28 @@ def main(argv=None) -> dict:
     tok = lambda t: tokenizer(t, add_special_tokens=False)["input_ids"]  # noqa: E731
 
     mask_rng, masked = random.Random(args.seed + 7), []  # its own stream: without --mask-names nothing else changes
+    notes, noted = {}, []
+    if args.notes:
+        if not args.denoise:
+            raise SystemExit("--notes needs --denoise: the note follows the restated request")
+        path = Path(__file__).parent / "notes.jsonl" if args.notes == "package" else Path(args.notes)
+        notes = {r["id"]: r["note"] for r in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if r.get("note")}
+        leaked = sorted(set(notes) & holdout)
+        if leaked:
+            raise SystemExit(f"notes exist for {len(leaked)} held-out samples, e.g. {leaked[:3]}")
+        print(f"worked notes: {len(notes)} from {path}", flush=True)
 
     def add(item: dict, texts: dict) -> None:
         rename = None
         if args.mask_names and mask_rng.random() < args.mask_names:
             rename = prompts.renamer(prompts.masked_names(item, catalog, mask_rng))
-        ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok, rename)
+        note = notes.get(item.get("id"))
+        ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok,
+                                          rename, note)
         if len(ids) <= args.max_seq_len:
             encoded.append((torch.tensor([ids]), torch.tensor([labels])))
             masked.append(rename is not None)
+            noted.append(note is not None)
 
     for item in items:
         if noisy is None or not args.noisy_only:
@@ -160,6 +227,8 @@ def main(argv=None) -> dict:
     print(f"encoded {len(encoded)} conversations ({real} real) from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
     if args.mask_names:
         print(f"made-up tool names in {sum(masked)} of {len(masked)} conversations", flush=True)
+    if args.notes:
+        print(f"worked notes in {sum(noted)} of {len(noted)} conversations", flush=True)
 
     total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
     warmup = max(10, total_steps // 20)

@@ -51,6 +51,7 @@ def main(argv=None) -> None:
     ap.add_argument("--llm", required=True, help="local folder with the merged, text-only LLM")
     ap.add_argument("--asr", required=True, help="comma-separated local folders of ASR checkpoints")
     ap.add_argument("--max-new-tokens", type=int, default=256)
+    ap.add_argument("--first-tokens", type=int, default=0, help="token limit of the first turn (worked notes); 0 = --max-new-tokens")
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--denoise", action="store_true")
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
@@ -110,7 +111,8 @@ def main(argv=None) -> None:
                 readings = [r.transcribe(paths, 8) for r in readers]
                 texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}
                 stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
-                                  denoise=args.denoise, catalog=catalog, broaden=args.broaden_search)
+                                  denoise=args.denoise, catalog=catalog, broaden=args.broaden_search,
+                                  first_tokens=args.first_tokens)
             except Exception as e:  # noqa: BLE001  (logged, and the calls made so far still go in the file)
                 error = f"{type(e).__name__}: {e}"
                 if torch.cuda.is_available():
