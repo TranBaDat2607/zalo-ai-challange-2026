@@ -145,13 +145,14 @@ class Generator:
                 return ids[:cut], ids[cut]
         return None, None
 
-    def generate(self, ids: list, cache, fed: int):
-        """Returns (generated ids, cache, tokens the cache has seen). ``ids`` is the whole conversation so far."""
+    def generate(self, ids: list, cache, fed: int, limit: int = 0):
+        """Returns (generated ids, cache, tokens the cache has seen). ``ids`` is the whole conversation so far.
+        ``limit`` overrides max_new_tokens for this turn (the first turn, which may carry a worked note)."""
         torch = self.torch
         device = self.model.device
         generated, step = [], ids[fed:]
         with torch.inference_mode():
-            for _ in range(self.max_new_tokens):
+            for _ in range(limit or self.max_new_tokens):
                 out = self.model(input_ids=torch.tensor([step], device=device), past_key_values=cache,
                                  use_cache=True, logits_to_keep=1)
                 cache, fed = out.past_key_values, fed + len(step)
@@ -173,8 +174,11 @@ class Generator:
 
 
 def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False,
-              catalog: dict = None, broaden: bool = False, max_broaden: int = 2, relisten=None) -> dict:
+              catalog: dict = None, broaden: bool = False, max_broaden: int = 2, relisten=None, first_tokens: int = 0) -> dict:
     """Calls ``env`` until the model stops. env.validate is free, so a rejected call never reaches the call log.
+
+    ``first_tokens`` (when set) is the token limit of the first generated turn instead of gen.max_new_tokens: with
+    worked notes that turn holds the restated request, the note and the first call.
 
     With ``broaden``, a read whose name filter found nothing is followed by a wider read (``broader_call``), written into
     the conversation as if the model had made it, at most ``max_broaden`` times per sample.
@@ -196,11 +200,15 @@ def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int,
         if time.monotonic() > deadline:
             stats["stop"] = "budget"
             break
-        if len(ids) + gen.max_new_tokens > MAX_CONTEXT:
+        limit = first_tokens if first_tokens and not stats["turns"] else gen.max_new_tokens
+        if len(ids) + limit > MAX_CONTEXT:
             stats["stop"] = "context"
             break
         stats["max_prompt_tokens"] = max(stats["max_prompt_tokens"], len(ids))
-        new, cache, fed = gen.generate(ids, cache, fed)
+        if limit != gen.max_new_tokens:
+            new, cache, fed = gen.generate(ids, cache, fed, limit)
+        else:
+            new, cache, fed = gen.generate(ids, cache, fed)
         stats["gen_tokens"] += len(new)
         text = gen.tokenizer.decode(new, skip_special_tokens=False)
         stats["turns"].append(text.replace("<|im_end|>", ""))
@@ -396,7 +404,8 @@ def worker(args) -> None:
                     backend, loaded = asr.Whisper(args.asr_model, adapter=resolve_adapter(want)), want
                 relisten = make_relisten(backend, item, texts, catalog, str(Path(root) / args.split / item["audio"]))
             stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
-                              denoise=args.denoise, catalog=catalog, broaden=args.broaden_search, relisten=relisten)
+                              denoise=args.denoise, catalog=catalog, broaden=args.broaden_search, relisten=relisten,
+                              first_tokens=args.first_tokens)
             calls, state_hash = env.get_tool_calls(), env.get_state_hash()
             fout.write(json.dumps({"id": item["id"], "tool_calls": calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
             fout.flush()
@@ -453,6 +462,7 @@ def main(argv=None) -> None:
     ap.add_argument("--ids-file", default=None, help="JSON list of sample ids to keep")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--max-new-tokens", type=int, default=256)
+    ap.add_argument("--first-tokens", type=int, default=0, help="token limit of the first turn (worked notes); 0 = --max-new-tokens")
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--budget-s", type=float, default=25.0, help="no new step after this long; the limit is 30 s")
     ap.add_argument("--seed", type=int, default=2026)

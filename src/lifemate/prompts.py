@@ -234,15 +234,21 @@ def renamer(mapping: dict):
     return lambda text: pattern.sub(lambda m: mapping[m.group(1)], text)
 
 
+def think_lead(restated: str, note: str = None) -> str:
+    """The first turn's think block after THINK_OPEN: the restated request, then the worked note if there is one."""
+    return restated + ("\n" + note if note else "") + THINK_CLOSE
+
+
 def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool = False, max_len: int = 0,
-                        drop_prob: float = 0.0, rng=None, history_ok=None, rename=None) -> tuple:
+                        drop_prob: float = 0.0, rng=None, history_ok=None, rename=None, note: str = None) -> tuple:
     """(ids, labels) of a gold conversation, built segment by segment exactly as the agent loop feeds it.
 
     ``tok`` maps text to token ids. Labels fall on the assistant turns of the latest request, and on history tool calls
     that ``history_ok`` accepts. Unrelated apps leave the tool list with probability ``drop_prob``, which makes training
     steps cheaper, and then one at a time while the conversation is longer than ``max_len``, so long samples still train
     on a T4. An out-of-scope sample keeps its list: dropping apps there could only make the "no tool" answer easier.
-    ``rename`` (from ``renamer``) rewrites every text before it is tokenized.
+    ``rename`` (from ``renamer``) rewrites every text before it is tokenized. ``note`` (with ``denoise``) is a worked
+    note that follows the restated request inside the first think block.
     """
     if rename is not None:
         tok = (lambda t, _tok=tok: _tok(rename(t)))
@@ -250,13 +256,14 @@ def encode_conversation(item: dict, transcripts: dict, catalog: dict, tok, denoi
     dropped = frozenset(a for a in removable if drop_prob and rng.random() < drop_prob)
     removable = [a for a in removable if a not in dropped]
     while True:
-        ids, labels = _encode_once(item, transcripts, catalog, tok, denoise, dropped, history_ok)
+        ids, labels = _encode_once(item, transcripts, catalog, tok, denoise, dropped, history_ok, note)
         if not max_len or len(ids) <= max_len or not removable:
             return ids, labels
         dropped = dropped | {removable.pop(0)}
 
 
-def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool, dropped: frozenset, history_ok) -> tuple:
+def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: bool, dropped: frozenset, history_ok,
+                 note: str = None) -> tuple:
     ids, labels = [], []
 
     def add(text: str, train: bool = False) -> None:
@@ -268,7 +275,7 @@ def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: boo
     for text, call in history_segments(item, transcripts):
         add(text, call is not None and history_ok is not None and history_ok(call))
     add(turn("user", transcripts[item["audio"]]) + (THINK_OPEN if denoise else GEN_PREFIX))
-    lead = (item["audio_text"] + THINK_CLOSE) if denoise else ""
+    lead = think_lead(item["audio_text"], note) if denoise else ""
     for call, result in zip(item["label"]["tool_calls"], item["label"]["tool_results"]):
         target = tok(lead + call_text(call["name"], call["arguments"]) + "<|im_end|>")
         lead = ""
