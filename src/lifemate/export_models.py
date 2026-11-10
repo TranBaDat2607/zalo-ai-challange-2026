@@ -17,18 +17,33 @@ from .infer import resolve_adapter as find_adapter
 
 
 
-def merge_mean(model, paths: list):
-    """``model`` with the mean of several LoRA deltas merged in (a soup of seeds).
+def parse_weights(text: str, count: int) -> list:
+    """'1/3,1/3,1/3,1/2,1/2,-1/2,-1/2' -> floats, one per adapter (fractions or decimals, negative allowed)."""
+    from fractions import Fraction
+    weights = [float(Fraction(w.strip())) for w in text.split(",") if w.strip()]
+    if len(weights) != count:
+        raise SystemExit(f"{len(weights)} adapter weights for {count} adapters")
+    return weights
+
+
+def merge_mean(model, paths: list, weights: list = None):
+    """``model`` with the mean of several LoRA deltas merged in (a soup of seeds), or with their weighted sum.
 
     Averaging the A and B factors separately would not average the deltas B·A. PEFT's "cat" combination stacks the
-    factors with the weights folded into B, which gives the weighted sum of the deltas exactly.
+    factors with the weights folded into B, which gives the weighted sum of the deltas exactly, also for negative weights
+    (task arithmetic, e.g. soup + (side-task pair - baseline pair); tests/test_adapter_weights.py).
     """
     from peft import PeftModel
+    weights = [1 / len(paths)] * len(paths) if weights is None else list(weights)
+    assert len(weights) == len(paths), (len(weights), len(paths))
+    print("merging adapter deltas:", [f"{w:+.6f} {p}" for w, p in zip(weights, paths)], "sum", round(sum(weights), 6),
+          flush=True)
     names = [f"seed{i}" for i in range(len(paths))]
+    # loading and merging weights only: no forward pass, so no autograd graph and no need for inference_mode here
     model = PeftModel.from_pretrained(model, paths[0], adapter_name=names[0])
     for name, path in zip(names[1:], paths[1:]):
         model.load_adapter(path, adapter_name=name)
-    model.add_weighted_adapter(names, [1 / len(paths)] * len(paths), "mean", combination_type="cat")
+    model.add_weighted_adapter(names, weights, "mean", combination_type="cat")
     model.set_adapter("mean")
     return model.merge_and_unload(adapter_names=["mean"])
 
@@ -46,6 +61,9 @@ def main(argv=None) -> None:
     ap.add_argument("--out", default="models")
     ap.add_argument("--llm", default=models.DEFAULT_LLM)
     ap.add_argument("--llm-adapter", required=True, help="an adapter, or several comma-separated whose deltas are averaged")
+    ap.add_argument("--llm-weights", default=None,
+                    help="one weight per --llm-adapter, comma-separated (fractions allowed, negative too): the weighted sum "
+                         "of the deltas instead of their mean")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
     ap.add_argument("--asr-adapter", required=True,
                     help="an adapter, or two comma-separated for two readings (saved as asr and asr2, in this order); "
@@ -54,11 +72,12 @@ def main(argv=None) -> None:
     out = Path(args.out)
 
     adapters = [find_adapter(s) for s in args.llm_adapter.split(",")]
-    if len(adapters) == 1:
+    weights = parse_weights(args.llm_weights, len(adapters)) if args.llm_weights else None
+    if len(adapters) == 1 and weights is None:
         tokenizer, llm = models.load_llm(args.llm, adapters[0])
     else:
         tokenizer, llm = models.load_llm(args.llm)
-        llm = merge_mean(llm, adapters)
+        llm = merge_mean(llm, adapters, weights)
     llm_params = models.count_parameters(llm)
     llm.half().save_pretrained(out / "llm", safe_serialization=True)
     tokenizer.save_pretrained(out / "llm")

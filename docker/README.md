@@ -21,6 +21,7 @@ The default command is `bash /code/predict.sh`, so giving that command explicitl
 - The result is written to `/result/submission.jsonl` (one line per sample, in the order of `<split>.jsonl`), plus `/result/timing.jsonl` with the seconds and number of tool calls of each sample. Both are also copied to `result/` under the working directory `/code`.
 - The agent never opens `<split>_environment/`: all app data goes through the split's own `zaic_tools.ToolEnv`, exactly one per sample, and every call made on it is in the submission.
 - Decoding is greedy for both models and all seeds are fixed (`--seed 2026`, `PYTHONHASHSEED=2026`), so a re-run gives the same file.
+- The LLM decodes with prompt lookup (`--lookup 10`): up to 10 tokens copied from earlier in the conversation are checked in one forward pass, and every kept token is the model's own greedy token. On 193 validation samples it was 37 % faster (8.92 to 5.58 s mean) with the same score; 3 samples changed a word in free text (fp16 near-ties).
 - Time: both models are loaded and warmed up once, then each sample is processed within its own budget: no new LLM step starts after 27 s from the start of the sample, and a step still decoding at 28.5 s stops there. FILLED IN AT THE END: measured mean and maximum seconds per sample.
 
 ## Models and size

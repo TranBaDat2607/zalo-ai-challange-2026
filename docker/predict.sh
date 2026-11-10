@@ -5,8 +5,9 @@
 set -euo pipefail
 DATA_DIR="${1:-/data}"
 RESULT_DIR="${2:-/result}"
-# The final agent flags, as validated (see README.md).
-SOLVE_FLAGS="--denoise"
+# The final agent flags, as validated (see README.md). --lookup 10: prompt-lookup decoding, the same greedy tokens
+# up to fp16 near-ties, 37 % faster on validation (8 Nov 2026, log.md).
+SOLVE_FLAGS="--denoise --lookup 10"
 cd /code
 # One speech model, or two when the package holds a second reading (models/asr2); the order is the training order.
 ASR_DIRS=/code/models/asr
