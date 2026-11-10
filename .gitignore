@@ -24,3 +24,11 @@ __pycache__/
 
 # IDE settings (JetBrains)
 .idea/
+
+# Raw note-generation data (inputs, model replies, checks): kept outside git; only the instructions are tracked.
+# The final notes used in training are src/lifemate/notes.jsonl and notes_v2.jsonl.
+notes/*
+!notes/GUIDE.md
+notes_v2/*
+!notes_v2/GUIDE.md
+!notes_v2/PROMPT.md
