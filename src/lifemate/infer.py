@@ -117,10 +117,14 @@ class Generator:
     deterministic, so greedy decoding stays reproducible.
     """
 
-    def __init__(self, tokenizer, model, max_new_tokens: int, ask_bias: float = 0.0):
+    def __init__(self, tokenizer, model, max_new_tokens: int, ask_bias: float = 0.0, lookup: int = 0):
         import torch
         self.torch, self.tokenizer, self.model = torch, tokenizer, model
         self.max_new_tokens = max_new_tokens
+        # Prompt lookup (speed only, 8 Nov 2026): up to `lookup` drafted tokens checked in one forward pass. 0 = the
+        # one-token loop below, unchanged.
+        self.lookup = lookup
+        self.lookup_stats = {"rounds": 0, "drafted": 0, "accepted": 0, "rollbacks": 0}
         self.stop_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
         self.ask_bias, self.flips = ask_bias, 0
         # solve.py sets stop_at per sample: a step already running stops there, so no sample runs past the time limit.
@@ -150,6 +154,8 @@ class Generator:
         ``limit`` overrides max_new_tokens for this turn (the first turn, which may carry a worked note)."""
         torch = self.torch
         device = self.model.device
+        if self.lookup:
+            return self.generate_lookup(ids, cache, fed, limit)
         generated, step = [], ids[fed:]
         with torch.inference_mode():
             for _ in range(limit or self.max_new_tokens):
@@ -171,6 +177,125 @@ class Generator:
                     break
                 step = [token]
         return generated, cache, fed
+
+    def pick(self, logits, before: list) -> int:
+        """The greedy token for one position, with the ask bias of ``generate``; ``before`` = this turn's tokens so far."""
+        token = int(logits.argmax())
+        if self.ask_bias and token == self.sys_id and before[-len(self.name_prefix):] == self.name_prefix:
+            biased = logits.float().clone()
+            biased[self.sys_id] -= self.ask_bias
+            token = int(biased.argmax())
+            self.flips += token != self.sys_id
+        return token
+
+    def generate_lookup(self, ids: list, cache, fed: int, limit: int = 0):
+        """``generate`` with prompt-lookup drafts: same greedy tokens, fewer forward passes.
+
+        Tool calls mostly copy text already in the conversation (tool names, ids, the heard request), so the tokens that
+        followed the latest earlier occurrence of the last few tokens are a good guess. One forward pass checks the
+        guess: the greedy token at each position is computed as usual, the guess is kept up to the first position where
+        it differs, and that position's greedy token is added as well. The linear-attention layers keep only a running
+        state, so when part of a guess is rejected their states are put back from a copy taken before the pass, the
+        attention caches are cut back, and the kept tokens are fed again at the start of the next pass.
+        """
+        torch = self.torch
+        device = self.model.device
+        budget = limit or self.max_new_tokens
+        drafts = NgramDraft(ids)
+        generated, step = [], ids[fed:]
+        with torch.inference_mode():
+            while len(generated) < budget:
+                room = budget - len(generated) - 1  # the pass always adds one token of its own
+                # No guess in a turn's first pass (it feeds the new tail, which a rollback would feed twice) or before
+                # there is a cache to put back.
+                draft = drafts.draft(min(self.lookup, room)) if generated and cache is not None and room > 0 else []
+                saved = snapshot_cache(cache) if draft else None
+                feed = step + draft
+                out = self.model(input_ids=torch.tensor([feed], device=device), past_key_values=cache, use_cache=True,
+                                 logits_to_keep=len(draft) + 1)
+                cache = out.past_key_values
+                logits = out.logits[0]
+                firsts = logits.argmax(-1).tolist()  # one transfer for the whole pass
+                new = []
+                for j in range(len(draft) + 1):
+                    token = firsts[j]
+                    if self.ask_bias and token == self.sys_id:
+                        token = self.pick(logits[j], generated + new)
+                    new.append(token)
+                    if token == self.stop_id or j == len(draft) or token != draft[j]:
+                        break
+                kept = len(new) - 1  # guessed tokens that were right
+                self.lookup_stats["rounds"] += 1
+                self.lookup_stats["drafted"] += len(draft)
+                self.lookup_stats["accepted"] += kept
+                generated += new
+                drafts.extend(new)
+                if kept < len(draft):  # the cache took tokens that are not part of the answer: back to before the pass
+                    restore_cache(cache, saved)
+                    self.lookup_stats["rollbacks"] += 1
+                    step = step + new  # fed again next pass, or by the next turn (``fed`` stays where it was)
+                else:
+                    fed += len(feed)
+                    step = [new[-1]]
+                if new[-1] == self.stop_id:
+                    break
+                if self.stop_at is not None and time.monotonic() > self.stop_at:
+                    self.cut += 1
+                    break
+        return generated, cache, fed
+
+
+class NgramDraft:
+    """Prompt lookup: the tokens that followed the latest earlier occurrence of the sequence's last n tokens (n from
+    ``max_n`` down to 1), from an index kept up to date as tokens are added."""
+
+    def __init__(self, tokens: list, max_n: int = 3):
+        self.tokens, self.max_n, self.index = [], max_n, {}
+        self.extend(tokens)
+
+    def extend(self, new: list) -> None:
+        for token in new:
+            end = len(self.tokens)  # the n-grams that end here now have a next token: `token`, at position `end`
+            for n in range(1, min(self.max_n, end) + 1):
+                self.index[tuple(self.tokens[end - n:end])] = end
+            self.tokens.append(token)
+
+    def draft(self, k: int) -> list:
+        if k <= 0:
+            return []
+        for n in range(min(self.max_n, len(self.tokens)), 0, -1):
+            start = self.index.get(tuple(self.tokens[-n:]))
+            if start is not None:
+                return self.tokens[start:start + k]
+        return []
+
+
+def snapshot_cache(cache) -> list:
+    """What a forward pass changes in a hybrid cache: copies of the fixed-size linear-attention states (updated in
+    place) and the length of each attention cache (which only grows)."""
+    saved = []
+    for layer in cache.layers:
+        entry = {}
+        if hasattr(layer, "recurrent_states"):
+            entry["conv"] = {i: s.clone() for i, s in layer.conv_states.items() if s is not None}
+            entry["recurrent"] = {i: s.clone() for i, s in layer.recurrent_states.items() if s is not None}
+        if hasattr(layer, "keys"):
+            entry["length"] = layer.get_seq_length()
+        saved.append(entry)
+    return saved
+
+
+def restore_cache(cache, saved: list) -> None:
+    """Puts a cache back to ``snapshot_cache``'s state."""
+    for layer, entry in zip(cache.layers, saved):
+        for i, s in entry.get("conv", {}).items():
+            layer.conv_states[i].copy_(s)
+        for i, s in entry.get("recurrent", {}).items():
+            layer.recurrent_states[i].copy_(s)
+        if "length" in entry:
+            extra = layer.get_seq_length() - entry["length"]
+            if extra > 0:
+                layer.crop(-extra)
 
 
 def run_agent(gen: Generator, env, prompt: str, deadline: float, max_steps: int, repairs: int = 2, denoise: bool = False,
@@ -349,15 +474,16 @@ def resolve_adapter(spec: str) -> str:
     return found[0]
 
 
-def load_adapted(llm: str, adapter: str = None):
-    """The LLM with one adapter merged in, or with the mean of several (comma-separated), exactly as export_models makes it."""
+def load_adapted(llm: str, adapter: str = None, weights: str = None):
+    """The LLM with one adapter merged in, or with the mean of several (comma-separated), exactly as export_models makes it.
+    ``weights`` (comma-separated, one per adapter, negative allowed) merges their weighted sum instead of the mean."""
     from . import models
     paths = [a for a in (adapter or "").split(",") if a]
-    if len(paths) <= 1:
+    if len(paths) <= 1 and not weights:
         return models.load_llm(llm, paths[0] if paths else None)
-    from .export_models import merge_mean
+    from .export_models import merge_mean, parse_weights
     tokenizer, model = models.load_llm(llm)
-    return tokenizer, merge_mean(model, paths)
+    return tokenizer, merge_mean(model, paths, parse_weights(weights, len(paths)) if weights else None)
 
 
 def worker(args) -> None:
@@ -376,10 +502,10 @@ def worker(args) -> None:
         items = items[: args.limit]
     items = items[args.shard::args.shards]
 
-    tokenizer, model = load_adapted(args.llm, args.adapter)
+    tokenizer, model = load_adapted(args.llm, args.adapter, args.adapter_weights)
     model.eval()
     print("llm parameters", models.count_parameters(model), flush=True)
-    gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias)
+    gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias, lookup=args.lookup)
     transcripts = None if args.transcripts == "gold" else load_transcripts(args.transcripts)
     fold_of, backend, loaded = {}, None, None
     if args.relisten_asr:  # method A's second pass; with '{fold}', each sample uses the fold model that never saw it
@@ -410,6 +536,8 @@ def worker(args) -> None:
             fout.write(json.dumps({"id": item["id"], "tool_calls": calls, "state_hash": state_hash}, ensure_ascii=False) + "\n")
             fout.flush()
             row = {"id": item["id"], "seconds": round(time.monotonic() - start, 2), **stats, "request": texts[item["audio"]]}
+            if gen.lookup:  # cumulative counts; a sample's own are the difference from the row before
+                row["lookup"] = dict(gen.lookup_stats)
             if "label" in item:
                 row["gold"] = item["label"]["tool_calls"]
                 row["pred"] = calls
@@ -458,6 +586,9 @@ def main(argv=None) -> None:
     ap.add_argument("--out", default="outputs/infer")
     ap.add_argument("--llm", default=DEFAULT_LLM)
     ap.add_argument("--adapter", default=None, help="adapter folder, or 'auto' to find it under /kaggle/input")
+    ap.add_argument("--adapter-weights", default=None,
+                    help="one weight per --adapter, comma-separated (fractions allowed, negative too): merge the weighted "
+                         "sum of the deltas instead of their mean")
     ap.add_argument("--transcripts", default="gold", help="'gold' (train only), a JSON file {audio: text} or a folder of them")
     ap.add_argument("--ids-file", default=None, help="JSON list of sample ids to keep")
     ap.add_argument("--limit", type=int, default=0)
@@ -469,6 +600,7 @@ def main(argv=None) -> None:
     ap.add_argument("--denoise", action="store_true")
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
+    ap.add_argument("--lookup", type=int, default=0, help="speed only: prompt-lookup drafts of up to N tokens, checked in one pass (0 = off)")
     ap.add_argument("--relisten-asr", default="", help="method A pass 2: Whisper adapter ('{fold}' = the sample's fold model)")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
     ap.add_argument("--relisten-folds", type=int, default=3)

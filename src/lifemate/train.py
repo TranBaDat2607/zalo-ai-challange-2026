@@ -108,11 +108,37 @@ def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> 
     return total
 
 
+NOTES_PACKAGES = {"package": "notes.jsonl", "package-v2": "notes_v2.jsonl"}
+
+
+def notes_path(arg: str) -> Path:
+    """`--notes package` is the bundled v1 notes, `package-v2` the v2 notes (rule-style, branch-blind); else a file path."""
+    return Path(__file__).parent / NOTES_PACKAGES[arg] if arg in NOTES_PACKAGES else Path(arg)
+
+
+def load_notes(arg: str, holdout: set, drop_held: bool = False) -> dict:
+    """{sample id: note} of a notes file (see ``notes_path``); refuses a file with notes for held-out samples, unless
+    ``drop_held``: fold models outside the validation set hold out samples that have notes, and must not see them."""
+    path = notes_path(arg)
+    notes = {r["id"]: r["note"] for r in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if r.get("note")}
+    leaked = sorted(set(notes) & holdout)
+    if leaked and drop_held:
+        for sid in leaked:
+            del notes[sid]
+        print(f"dropped the notes of {len(leaked)} held-out samples", flush=True)
+    elif leaked:
+        raise SystemExit(f"notes exist for {len(leaked)} held-out samples, e.g. {leaked[:3]}")
+    print(f"worked notes: {len(notes)} from {path}", flush=True)
+    return notes
+
+
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="outputs/train")
     ap.add_argument("--llm", default=models.DEFAULT_LLM)
     ap.add_argument("--holdout-file", default=None, help="JSON list of sample ids kept out of training")
+    ap.add_argument("--drop-held-notes", action="store_true", help="drop the notes of held-out samples instead of "
+                    "refusing the notes file (fold models outside the validation set, e.g. --holdout-file fold:1)")
     ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text")
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--max-steps", type=int, default=0)
@@ -131,7 +157,11 @@ def main(argv=None) -> dict:
                                                   "apps) or 'held' (the six held-out apps, experiment E2), both bundled")
     ap.add_argument("--mask-names", type=float, default=0.0, help="E1: share of conversations whose app and tool names become made-up words")
     ap.add_argument("--notes", default=None, help="worked notes after the restated request (needs --denoise): a JSONL file of "
-                                                  "{id, note}, or 'package' for the bundled notes.jsonl")
+                                                  "{id, note}, 'package' for the bundled notes.jsonl, or 'package-v2' for notes_v2.jsonl")
+    ap.add_argument("--notes-aux", default=None, help="distilling step-by-step (needs --denoise): each noted sample adds one "
+                                                      "plan-only side example (prompts.PLAN_TAG; loss on the note only), "
+                                                      "used once per run; the main conversations stay as without it and "
+                                                      "test prompts never carry the tag. Same values as --notes")
     ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
     ap.add_argument("--snapshot-epochs", default="", help="e.g. 1.0,1.5: also keep the adapter as adapter_e<mark> once past each mark")
     ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
@@ -179,15 +209,17 @@ def main(argv=None) -> dict:
 
     mask_rng, masked = random.Random(args.seed + 7), []  # its own stream: without --mask-names nothing else changes
     notes, noted = {}, []
+    if args.notes and args.notes_aux:
+        raise SystemExit("--notes (note before the calls) and --notes-aux (note as a side task) exclude each other")
     if args.notes:
         if not args.denoise:
             raise SystemExit("--notes needs --denoise: the note follows the restated request")
-        path = Path(__file__).parent / "notes.jsonl" if args.notes == "package" else Path(args.notes)
-        notes = {r["id"]: r["note"] for r in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if r.get("note")}
-        leaked = sorted(set(notes) & holdout)
-        if leaked:
-            raise SystemExit(f"notes exist for {len(leaked)} held-out samples, e.g. {leaked[:3]}")
-        print(f"worked notes: {len(notes)} from {path}", flush=True)
+        notes = load_notes(args.notes, holdout, args.drop_held_notes)
+    aux_notes = {}
+    if args.notes_aux:
+        if not args.denoise:
+            raise SystemExit("--notes-aux needs --denoise: the note follows the restated request")
+        aux_notes = load_notes(args.notes_aux, holdout, args.drop_held_notes)
 
     def add(item: dict, texts: dict) -> None:
         rename = None
@@ -230,7 +262,25 @@ def main(argv=None) -> dict:
     if args.notes:
         print(f"worked notes in {sum(noted)} of {len(noted)} conversations", flush=True)
 
-    total_steps = args.max_steps or math.ceil(len(encoded) * args.epochs / args.grad_accum)
+    n_main = len(encoded)
+    if aux_notes:
+        # After every main conversation, with their own random stream: the main conversations are encoded as without it.
+        side_rng = random.Random(args.seed + 11)
+        for item in items:
+            note = aux_notes.get(item["id"])
+            if note is None:
+                continue
+            texts = noisy if noisy is not None else prompts.gold_transcripts(item)
+            ids, labels = prompts.encode_plan_example(item, texts, catalog, tok, note, args.max_seq_len, args.tool_drop, side_rng)
+            if len(ids) <= args.max_seq_len:
+                encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+        side_sizes = [e[0].shape[1] for e in encoded[n_main:]]
+        print(f"plan side examples: {len(side_sizes)} of {len(aux_notes)} notes, mean {sum(side_sizes) / max(1, len(side_sizes)):.0f} "
+              f"tokens, {sum(side_sizes) / max(1, sum(sizes)) * 100:.1f} % of the main tokens per epoch, each used once", flush=True)
+    side = schedule.side_by_epoch(n_main, len(encoded) - n_main, args.epochs, args.seed + 13)
+    per_epoch = n_main + (len(encoded) - n_main) / max(args.epochs, 1e-9)  # what one epoch of progress means, side examples spread
+
+    total_steps = args.max_steps or schedule.planned_steps(n_main, len(encoded) - n_main, args.epochs, args.grad_accum)
     warmup = max(10, total_steps // 20)
     snapshots = sorted(float(x) for x in args.snapshot_epochs.split(",") if x.strip())
 
@@ -259,7 +309,7 @@ def main(argv=None) -> dict:
     done = False
     while not done:
         if order is None:
-            order, position = list(range(len(encoded))), 0
+            order, position = schedule.epoch_order(n_main, side, epoch), 0
             rng.shuffle(order)
             if args.longest_first:  # smoke runs: reach the memory peak in the first steps
                 order.sort(key=lambda i: -encoded[i][0].shape[1])
@@ -287,7 +337,7 @@ def main(argv=None) -> dict:
             optim.zero_grad(set_to_none=True)
             step += 1
             if step % 20 == 0 or step == 1:
-                print(json.dumps({"epoch": round(seen / len(encoded), 3), "step": step, "of": total_steps,
+                print(json.dumps({"epoch": round(seen / per_epoch, 3), "step": step, "of": total_steps,
                                   "loss": round(running / (args.grad_accum * (20 if step % 20 == 0 else 1)), 4),
                                   "lr": round(lr_at(step), 7), "elapsed_min": round((time.monotonic() - started) / 60, 1),
                                   "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
@@ -297,9 +347,9 @@ def main(argv=None) -> dict:
                 model.save_pretrained(out / "adapter")
             for mark in snapshots:  # the folder is the record, so a restarted process does not save one twice
                 folder = out / f"adapter_e{mark:g}"
-                if seen >= mark * len(encoded) and not folder.exists():
+                if seen >= mark * per_epoch and not folder.exists():
                     model.save_pretrained(folder)
-                    print(json.dumps({"snapshot": folder.name, "step": step, "epoch": round(seen / len(encoded), 3)}), flush=True)
+                    print(json.dumps({"snapshot": folder.name, "step": step, "epoch": round(seen / per_epoch, 3)}), flush=True)
             if step % 20 == 0:  # RAM creeps up over a run and two runs share one host, so hand freed pages back
                 gc.collect()
                 _LIBC.malloc_trim(0)
@@ -320,7 +370,8 @@ def main(argv=None) -> dict:
 
     resume_file.unlink(missing_ok=True)
     model.save_pretrained(out / "adapter")
-    metrics = {"steps": step, "seen": seen, "epochs": seen / len(encoded), "samples": len(items), "conversations": len(encoded),
+    metrics = {"steps": step, "seen": seen, "epochs": seen / per_epoch, "samples": len(items), "conversations": n_main,
+               "side_examples": len(encoded) - n_main,
                "minutes": (time.monotonic() - started) / 60,
                "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
                "peak_gpu_gb": torch.cuda.max_memory_allocated() / 2**30 if torch.cuda.is_available() else None}

@@ -56,6 +56,7 @@ def main(argv=None) -> None:
     ap.add_argument("--denoise", action="store_true")
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
+    ap.add_argument("--lookup", type=int, default=0, help="speed only: prompt-lookup drafts of up to N tokens (0 = off; see infer.Generator)")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--shard", type=int, default=0, help="with --shards: run every n-th sample from this one (one process per GPU)")
     ap.add_argument("--shards", type=int, default=1)
@@ -93,7 +94,7 @@ def main(argv=None) -> None:
     print(f"{split}: {len(items)} samples, {params / 1e9:.3f}B parameters in total", flush=True)
     if params >= 6e9:
         raise SystemExit("over the 6B parameter limit")
-    gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias)
+    gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias, lookup=args.lookup)
     warm_up(readers, gen)
 
     out = Path(args.out)
