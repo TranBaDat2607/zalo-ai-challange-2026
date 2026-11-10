@@ -41,6 +41,9 @@ def id_set(spec: str) -> set:
     if spec == "splits":
         splits = json.loads((Path(__file__).parent / "splits.json").read_text(encoding="utf-8"))
         return set(splits["random"]) | set(splits["apps"])
+    if spec.startswith("fold:"):  # the 3 folds outside the validation set (scripts/make_dpo_folds.py)
+        folds = json.loads((Path(__file__).parent / "folds_dpo.json").read_text(encoding="utf-8"))
+        return set(folds[spec.split(":", 1)[1]])
     return set(json.loads(Path(spec).read_text(encoding="utf-8")))
 
 
