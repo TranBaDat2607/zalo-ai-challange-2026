@@ -288,3 +288,53 @@ def _encode_once(item: dict, transcripts: dict, catalog: dict, tok, denoise: boo
     ids += target
     labels += target
     return ids, labels
+
+
+# Distilling step-by-step (8 Nov 2026): the worked note as a training-only side task. A plan example carries this tag
+# after the latest request; test-time prompts never do, so the model answers as before and never writes a note there.
+PLAN_TAG = "\n[Chỉ viết ghi chú kế hoạch]"
+_TOOL_NAME = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*)\.[a-z][a-z0-9_]*")
+
+
+def note_apps(note: str, catalog: dict) -> set:
+    """Apps whose tools the note names (``app.tool``); a plan example never drops them from the tool list."""
+    apps = {name.split(".")[0] for name in catalog}
+    return {m.group(1) for m in _TOOL_NAME.finditer(note) if m.group(1) in apps}
+
+
+def encode_plan_example(item: dict, transcripts: dict, catalog: dict, tok, note: str, max_len: int = 0,
+                        drop_prob: float = 0.0, rng=None) -> tuple:
+    """(ids, labels) of the plan-only side task of one sample (distilling step-by-step).
+
+    The prompt is the sample's own (system turn, history, latest request) with PLAN_TAG after the request; the think
+    block opens, the restated request follows without loss, and the loss falls on the worked note only. Nothing comes
+    after the note: no call, no result, no end of turn. History calls carry no labels. Unrelated apps leave the tool
+    list as in ``encode_conversation``, except apps the note names, so the note never names a tool the prompt lacks.
+    """
+    keep = note_apps(note, catalog)
+    removable = [a for a in apps_to_drop(item) if a not in keep] if item["label"]["tool_calls"] else []
+    dropped = frozenset(a for a in removable if drop_prob and rng.random() < drop_prob)
+    removable = [a for a in removable if a not in dropped]
+    while True:
+        ids, labels = _encode_plan_once(item, transcripts, catalog, tok, note, dropped)
+        if not max_len or len(ids) <= max_len or not removable:
+            return ids, labels
+        dropped = dropped | {removable.pop(0)}
+
+
+def _encode_plan_once(item: dict, transcripts: dict, catalog: dict, tok, note: str, dropped: frozenset) -> tuple:
+    ids = list(tok(turn("system", system_text(item, catalog, dropped))))
+    for text, _ in history_segments(item, transcripts):
+        ids += tok(text)
+    ids += tok(turn("user", transcripts[item["audio"]] + PLAN_TAG) + THINK_OPEN)
+    labels = [-100] * len(ids)
+    # Tokenized as one text, like the first target of encode_conversation; the loss starts where the note's tokens do.
+    given = tok(item["audio_text"] + "\n")
+    think = tok(item["audio_text"] + "\n" + note)
+    if think[:len(given)] == given:
+        cut = len(given)
+    else:
+        cut = next((i for i, (a, b) in enumerate(zip(given, think)) if a != b), min(len(given), len(think)))
+    ids += think
+    labels += [-100] * cut + list(think[cut:])
+    return ids, labels
