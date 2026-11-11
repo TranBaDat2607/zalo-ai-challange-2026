@@ -32,3 +32,6 @@ notes/*
 notes_v2/*
 !notes_v2/GUIDE.md
 !notes_v2/PROMPT.md
+
+# hearing analysis row dumps (derived from competition data)
+scripts/hearing_analysis/*.json

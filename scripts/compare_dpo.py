@@ -39,6 +39,7 @@ def main() -> None:
     ap.add_argument("--baseline", default="outputs/notes-aux/aux_eval")
     ap.add_argument("--out", default=None)
     ap.add_argument("--rounds", type=int, default=20000)
+    ap.add_argument("--bar", type=float, default=BAR, help="mean the judged arm needs (73.07 for two arms; one arm: 72.57)")
     args = ap.parse_args()
     base = load(args.baseline)
     ids = sorted(base)
@@ -58,7 +59,7 @@ def main() -> None:
                "by batch": {k: paired([i for i in ids if batch(i) == k], rows, base, args.rounds, rng) for k in "ABC"},
                "seconds": seconds(rows, ids)}
         s = res["summary"]
-        res["checks"] = {f"mean >= {BAR}": s["mean"] >= BAR,
+        res["checks"] = {f"mean >= {args.bar}": s["mean"] >= args.bar,
                          "random half not lower by more than 1.0": res["random half"]["diff"] >= HALF_FLOOR,
                          "held-out-app half not lower by more than 1.0": res["held-out-app half"]["diff"] >= HALF_FLOOR,
                          f"invalid calls (repairs) <= {b['repairs']}": s["repairs"] <= b["repairs"],

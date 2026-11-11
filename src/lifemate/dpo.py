@@ -50,7 +50,9 @@ def encode_pair(item: dict, texts: dict, catalog: dict, tok, restated: str, step
     parts = [prompts.turn("system", prompts.system_text(item, catalog, dropped))]
     parts += [text for text, _ in prompts.history_segments(item, texts)]
     parts.append(prompts.turn("user", texts[item["audio"]]) + prompts.THINK_OPEN)
-    lead = prompts.think_lead(restated)
+    # build_pairs.py stores the restated request with the newline that THINK_CLOSE adds back; without this strip the
+    # think block read 'text\n\n</think>', one newline more than the model wrote (found 10 Nov, probe tests).
+    lead = prompts.think_lead(restated[:-1] if restated.endswith("\n") else restated)
     calls, results = item["label"]["tool_calls"], item["label"]["tool_results"]
     for call, result in zip(calls[:step], results[:step]):
         parts.append(lead + prompts.call_text(call["name"], call.get("arguments") or {}) + "<|im_end|>")

@@ -41,6 +41,9 @@ SILENT_FAILURES = ("kernel push error", "dataset creation error", "dataset versi
                    "client error", "could not submit", "could not find")
 _account = {"user": DEFAULT_USER}
 _env = {k: v for k, v in os.environ.items() if k not in ("VERBOSE", "VERBOSE_OUTPUT")}  # with these the CLI prints its bearer token
+# IPv4 only for the CLI: its uploads to Google storage try IPv6 first with no connect timeout, and hung for an hour when
+# this machine's IPv6 route was dead (10 Nov 2026). scripts/ipv4/sitecustomize.py is loaded by those processes only.
+_env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parent / "ipv4"), _env.get("PYTHONPATH")]))
 
 
 def use_account(name: str) -> None:

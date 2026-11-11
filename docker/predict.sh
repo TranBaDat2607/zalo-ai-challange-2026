@@ -9,10 +9,18 @@ RESULT_DIR="${2:-/result}"
 # up to fp16 near-ties, 37 % faster on validation (8 Nov 2026, log.md).
 SOLVE_FLAGS="--denoise --lookup 10"
 cd /code
-# One speech model, or two when the package holds a second reading (models/asr2); the order is the training order.
-ASR_DIRS=/code/models/asr
-if [ -d /code/models/asr2 ]; then ASR_DIRS="$ASR_DIRS,/code/models/asr2"; fi
-python -m lifemate.solve --data "$DATA_DIR" --out "$RESULT_DIR" --llm /code/models/llm --asr "$ASR_DIRS" $SOLVE_FLAGS
+if [ -d /code/models/asr_view ]; then
+    # The readings view: the base speech model and its adapters (export_models.py --asr-view-adapters), in the
+    # training order asr_view/0, 1, ...; the main reading is their mean, merged at load time.
+    VIEW=$(ls -d /code/models/asr_view/* | sort -V | paste -sd+)
+    python -m lifemate.solve --data "$DATA_DIR" --out "$RESULT_DIR" --llm /code/models/llm --asr /code/models/asr_base \
+        --view-adapters "$VIEW" $SOLVE_FLAGS
+else
+    # One speech model, or two when the package holds a second reading (models/asr2); the order is the training order.
+    ASR_DIRS=/code/models/asr
+    if [ -d /code/models/asr2 ]; then ASR_DIRS="$ASR_DIRS,/code/models/asr2"; fi
+    python -m lifemate.solve --data "$DATA_DIR" --out "$RESULT_DIR" --llm /code/models/llm --asr "$ASR_DIRS" $SOLVE_FLAGS
+fi
 # The rules name the output "result/submission.jsonl": also put it there, relative to the working directory.
 if [ "$(realpath -m "$RESULT_DIR")" != "/code/result" ]; then
     mkdir -p /code/result

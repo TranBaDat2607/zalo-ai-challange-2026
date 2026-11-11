@@ -67,6 +67,10 @@ class ConfusionNoise:
             return word
         return choice.capitalize() if choice and word[0].isupper() else choice
 
+    def word(self, word: str, rng: random.Random) -> str:
+        """One word as the ASR might have heard it ('' when it was dropped)."""
+        return self._word(word, rng)
+
     def apply(self, text: str, rng: random.Random) -> str:
         text = unicodedata.normalize("NFC", text)
         noisy = _WORD.sub(lambda m: self._word(m.group(), rng), text)
