@@ -7,6 +7,7 @@ The LLM is saved as the text model only, in half precision, so the vision tower 
 import argparse
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import torch
@@ -65,10 +66,16 @@ def main(argv=None) -> None:
                     help="one weight per --llm-adapter, comma-separated (fractions allowed, negative too): the weighted sum "
                          "of the deltas instead of their mean")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
-    ap.add_argument("--asr-adapter", required=True,
+    ap.add_argument("--asr-adapter", default=None,
                     help="an adapter, or two comma-separated for two readings (saved as asr and asr2, in this order); "
                          "adapters joined by '+' are averaged into one reading")
+    ap.add_argument("--asr-view-adapters", default=None,
+                    help="instead of --asr-adapter, the readings view (ASR_IMPROVEMENT_PLAN.md Stage 4): adapters joined by "
+                         "'+' in the training order; the base Whisper is saved as asr_base and adapter k as asr_view/k, "
+                         "and solve.py --view-adapters merges their mean at load time")
     args = ap.parse_args(argv)
+    if bool(args.asr_adapter) == bool(args.asr_view_adapters):
+        ap.error("give exactly one of --asr-adapter and --asr-view-adapters")
     out = Path(args.out)
 
     adapters = [find_adapter(s) for s in args.llm_adapter.split(",")]
@@ -87,7 +94,18 @@ def main(argv=None) -> None:
     from transformers import AutoProcessor, WhisperForConditionalGeneration
     from .asr import merge_adapters
     asr_params = 0
-    for i, spec in enumerate(args.asr_adapter.split(",")):  # the second reading goes to asr2, in the training order
+    if args.asr_view_adapters:  # unmerged: distinct parameters = the base and the adapters
+        from safetensors.torch import load_file
+        paths = [find_adapter(s) for s in args.asr_view_adapters.split("+")]
+        whisper = WhisperForConditionalGeneration.from_pretrained(args.asr_model, dtype=torch.float16)
+        asr_params += sum(p.numel() for p in whisper.parameters())
+        whisper.save_pretrained(out / "asr_base", safe_serialization=True)
+        AutoProcessor.from_pretrained(paths[0]).save_pretrained(out / "asr_base")
+        del whisper
+        for k, path in enumerate(paths):
+            shutil.copytree(path, out / "asr_view" / str(k))
+            asr_params += sum(t.numel() for t in load_file(str(out / "asr_view" / str(k) / "adapter_model.safetensors")).values())
+    for i, spec in enumerate(args.asr_adapter.split(",") if args.asr_adapter else []):  # asr2: the second reading
         adapters = [find_adapter(s) for s in spec.split("+")]  # "a+b+c": one reading, the mean of the three deltas
         whisper = WhisperForConditionalGeneration.from_pretrained(args.asr_model, dtype=torch.float16)
         whisper = merge_adapters(whisper, adapters)
