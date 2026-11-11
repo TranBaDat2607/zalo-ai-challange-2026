@@ -10,11 +10,18 @@ A run with --plan k trains on every fold except k and transcribes fold k, so the
 the exp7 out-of-fold texts), sometimes none (--prompt-drop). The held-out fold is then decoded by ``asr_ctx_eval``.
 
 Extra copies to average (log.md 6 Nov 2026) keep exp7's folds with --fold-seed 2026 and change the batch order with --seed.
+
+Hard-example training (ASR_IMPROVEMENT_PLAN.md Stage 3): --init-adapter continues an existing adapter ('{fold}' is
+replaced by the held-out fold), --key-weight makes the tokens of key words (keyword_gain's: argument words of the
+conversation's calls, number and time words, digits) count that many times in the loss, and --key-repeat N with
+--key-oof puts the training clips whose out-of-fold reading got a key word wrong N times into each epoch.
 """
 import argparse
 import json
 import random
+import re
 import time
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import data, schedule
@@ -32,20 +39,63 @@ def clips_of(item: dict) -> list:
     return out + [(item["audio"], item["audio_text"])]
 
 
-class Collate:
-    """Runs in DataLoader workers: audio files and log-mel features are the CPU part of a step."""
+def key_words(item: dict) -> set:
+    """keyword_gain's key words for every clip of a sample: words of the arguments of its calls (the earlier turns' and
+    the label's; ids such as lock_992 are skipped), and number and time words. Digits are added per text."""
+    from .keyword_gain import NUMTIME, arg_words
+    calls = [c for t in item["history"] for c in t.get("tool_calls") or []] + list(item["label"]["tool_calls"])
+    return arg_words(calls) | NUMTIME
 
-    def __init__(self, processor, root: Path):
-        self.processor, self.root = processor, root
+
+def key_spans(text: str, keys: set) -> list:
+    """Character spans of the key words in ``text``, for the token weights."""
+    from .keyword_gain import norm
+    return [(m.start(), m.end()) for m in re.finditer(r"\w+", text) if m.group().isdigit() or norm(m.group()) in keys]
+
+
+def misheard_key(text: str, heard: str, keys: set) -> bool:
+    """A key word of ``text`` is replaced or dropped in ``heard`` (keyword_gain.group's alignment)."""
+    from .keyword_gain import toks
+    ref, hyp = toks(text), toks(heard)
+    keys = keys | {w for w in ref if w.isdigit()}
+    return any(op in ("replace", "delete") and any(w in keys for w in ref[i1:i2])
+               for op, i1, i2, _, _ in SequenceMatcher(a=ref, b=hyp, autojunk=False).get_opcodes())
+
+
+def weighted_loss(logits, labels, weights):
+    """Mean token loss with each token counted ``weights`` times; with every weight 1 it equals the model's own loss
+    (tests/test_asr_keys.py)."""
+    import torch
+    ce = torch.nn.functional.cross_entropy(logits.float().transpose(1, 2), labels, ignore_index=-100, reduction="none")
+    w = weights.to(ce.device) * (labels != -100)
+    return (ce * w).sum() / w.sum()
+
+
+class Collate:
+    """Runs in DataLoader workers: audio files and log-mel features are the CPU part of a step. Gives (features,
+    decoder inputs or None, labels, token weights or None); weights only with ``spans`` ({audio: key-word spans})."""
+
+    def __init__(self, processor, root: Path, spans: dict = None, key_weight: float = 1.0):
+        self.processor, self.root, self.spans, self.key_weight = processor, root, spans, key_weight
         self.processor.tokenizer.set_prefix_tokens(language="vi", task="transcribe")
 
     def __call__(self, batch: list):
+        import torch
         from .asr import log_mel, read_audio
         feats = log_mel(self.processor.feature_extractor, [read_audio(str(self.root / c[0])) for c in batch])
         if len(batch[0]) == 3:  # (audio, text, prompt): context training
-            return (feats, *self.with_prompts(batch))
-        labels = self.processor.tokenizer([t for _, t in batch], return_tensors="pt", padding=True, truncation=True, max_length=220)
-        return feats, labels.input_ids.masked_fill(labels.attention_mask == 0, -100)
+            return (feats, *self.with_prompts(batch), None)
+        enc = self.processor.tokenizer([t for _, t in batch], return_tensors="pt", padding=True, truncation=True, max_length=220,
+                                       return_offsets_mapping=self.spans is not None)
+        labels = enc.input_ids.masked_fill(enc.attention_mask == 0, -100)
+        weights = None
+        if self.spans is not None:  # a token weighs key_weight when it overlaps a key word (special tokens: offset 0-0)
+            weights = torch.ones(labels.shape, dtype=torch.float32)
+            starts, ends = enc.offset_mapping[..., 0], enc.offset_mapping[..., 1]
+            for n, (audio, _) in enumerate(batch):
+                for s, e in self.spans.get(audio, ()):
+                    weights[n][(starts[n] < e) & (ends[n] > s)] = self.key_weight
+        return feats, None, labels, weights
 
     def with_prompts(self, batch: list):
         """Decoder inputs and labels: <|startofprev|> prompt <|startoftranscript|> <|vi|> ... text <|endoftext|>.
@@ -160,7 +210,12 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     model.config.use_cache = False
     enable_short_context(model)
     base = model
-    if args.lora_r:
+    if args.init_path:  # continue an existing adapter (its own rank and targets)
+        from peft import PeftModel
+        print(tag, "continues", args.init_path, flush=True)
+        model = PeftModel.from_pretrained(model, args.init_path, is_trainable=True)
+        model.print_trainable_parameters()
+    elif args.lora_r:
         from peft import LoraConfig, get_peft_model
         model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=2 * args.lora_r, lora_dropout=0.05,
                                                  target_modules=["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]))
@@ -177,7 +232,7 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
     print(tag, "trainable", sum(p.numel() for p in params), flush=True)
     optim = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0, foreach=False)
     scaler = torch.amp.GradScaler("cuda")
-    collate = Collate(processor, root)
+    collate = Collate(processor, root, args.spans, args.key_weight)
     tokenizer = processor.tokenizer
     prompt, eos, start = tokenizer.prefix_tokens, tokenizer.eos_token_id, base.config.decoder_start_token_id
 
@@ -209,11 +264,13 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         base.config.use_cache = False
         return 100 * errors / max(words, 1)
 
-    def backward(feats, ids, dec=None) -> float:
+    def backward(feats, ids, dec=None, weights=None) -> float:
         """A function, so that the graph of a step that runs out of memory dies with its frame."""
         extra = {} if dec is None else {"decoder_input_ids": dec.to("cuda")}
+        labels = ids.to("cuda")
         with torch.autocast("cuda", dtype=torch.float16):
-            loss = model(input_features=feats.to("cuda", dtype=dtype), labels=ids.to("cuda"), **extra).loss
+            out = model(input_features=feats.to("cuda", dtype=dtype), labels=labels, **extra)
+        loss = out.loss if weights is None else weighted_loss(out.logits, labels, weights)
         scaler.scale(loss).backward()
         return loss.item()
 
@@ -245,19 +302,16 @@ def train_one(args, train_clips: list, eval_clips: list, root: Path, tag: str):
         epoch_clips = pick_prompts(train_clips, rng, args.prompt_drop, args.reads_share) if args.context else train_clips
         loader = torch.utils.data.DataLoader(make_batches(epoch_clips, args.batch_size, rng), batch_size=None, num_workers=2,
                                              collate_fn=collate, prefetch_factor=4)
-        for feats, *rest in loader:
-            if len(rest) == 2:  # context training: decoder inputs and labels come ready
-                dec, ids = rest
-            else:
-                dec, ids = None, rest[0]
-                if (ids[:, 0] == start).all():  # the model puts the start token back when it shifts the labels
-                    ids = ids[:, 1:]
+        for feats, dec, ids, weights in loader:  # dec: context training, decoder inputs and labels come ready
+            if dec is None and (ids[:, 0] == start).all():  # the model puts the start token back when it shifts the labels
+                ids = ids[:, 1:]
+                weights = None if weights is None else weights[:, 1:]
             used = 0.0 if args.no_time_decay else (time.monotonic() - trained_from) / max(1.0, deadline - trained_from)
             lr = schedule.linear(step, warmup, total, args.lr, used)  # the decay ends at the deadline if that comes first
             for g in optim.param_groups:
                 g["lr"] = lr
             try:
-                value = backward(feats, ids, dec)
+                value = backward(feats, ids, dec, weights)
             except torch.cuda.OutOfMemoryError:  # one very long batch must not cost the whole run
                 value = None
             if value is None:  # outside the except block: the failed step's graph is gone by now
@@ -326,6 +380,10 @@ def main(argv=None) -> None:
     ap.add_argument("--reads-share", type=float, default=0.5, help="latest requests: share given the prompt with read results")
     ap.add_argument("--synth", action="store_true", help="add synthetic clips (method B) from synth_manifest_*.json under /kaggle/input")
     ap.add_argument("--synth-keep", default="", help="synth_keep.json of synth_filter (a path, or auto:<name> under /kaggle/input): only these synthetic clips")
+    ap.add_argument("--init-adapter", default="", help="continue this adapter (auto:<name> under /kaggle/input; '{fold}' = the held-out fold)")
+    ap.add_argument("--key-weight", type=float, default=1.0, help="loss weight of key-word tokens (1 = plain loss)")
+    ap.add_argument("--key-repeat", type=int, default=1, help="copies per epoch of training clips whose --key-oof reading got a key word wrong")
+    ap.add_argument("--key-oof", default="", help="out-of-fold transcripts that pick the clips --key-repeat repeats")
     args = ap.parse_args(argv)
 
     Path(args.out).mkdir(parents=True, exist_ok=True)
@@ -369,6 +427,26 @@ def main(argv=None) -> None:
         else:
             train_clips += [(c["path"], c["text"]) for c in synth]
         print(f"synthetic clips added: {len(synth)} (folds other than {fold})", flush=True)
+    args.init_path, args.spans = "", None
+    if args.init_adapter:
+        from .infer import resolve_adapter
+        args.init_path = resolve_adapter(args.init_adapter.replace("{fold}", str(fold)))
+    if args.key_weight != 1.0 or args.key_repeat > 1:
+        if args.context:
+            raise SystemExit("--key-weight and --key-repeat are for plain training, not --context")
+        keys = {a: key_words(i) for i in items for a, _ in clips_of(i)}
+        if args.key_weight != 1.0:
+            args.spans = {a: key_spans(t, keys[a]) for i in items for a, t in clips_of(i)}
+            marked = [c for c in train_clips if args.spans.get(c[0])]
+            print(f"key-word weight {args.key_weight}: {len(marked)} of {len(train_clips)} training clips have key words, "
+                  f"{sum(len(args.spans[c[0]]) for c in marked)} words", flush=True)
+        if args.key_repeat > 1:
+            from .infer import load_transcripts
+            heard = load_transcripts(args.key_oof)
+            hard = {a for a, t, *_ in train_clips if a in heard and a in keys and misheard_key(t, heard[a], keys[a])}
+            train_clips += [c for c in train_clips if c[0] in hard] * (args.key_repeat - 1)
+            print(f"key-word repeats x{args.key_repeat}: {len(hard)} training clips misheard a key word in {args.key_oof}; "
+                  f"{len(train_clips)} clips per epoch", flush=True)
     random.Random(args.seed).shuffle(eval_clips)
     tag = f"fold{fold}" if fold >= 0 else "full"
     print(tag, "train clips", len(train_clips), "eval clips", len(eval_clips), flush=True)

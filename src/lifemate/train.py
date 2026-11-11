@@ -21,7 +21,7 @@ from peft import LoraConfig, get_peft_model, set_peft_model_state_dict
 from safetensors.torch import load_file
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from . import data, models, prompts, schedule
+from . import contrast, data, models, prompts, schedule, view
 from .noise import ConfusionNoise
 from .prompts import encode_conversation
 
@@ -85,15 +85,21 @@ def linear_attention_backend() -> str:
     return "reference PyTorch"
 
 
-def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> float:
+def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96, contrasts: list = None,
+                  pair_weight: float = 0.0, stats: dict = None) -> float:
     """Backpropagates the assistant-turn loss and returns its value.
 
     The head is frozen and the vocabulary has 248k entries, so logits of a long turn alone would take gigabytes. The loss
     is therefore computed chunk by chunk on detached hidden states, and the summed gradient then goes through the network.
+
+    ``contrasts`` ([(position, gold token, wrong token, weight)], contrast.locate) add ``pair_weight`` times the weighted
+    mean of -log sigmoid(z_gold - z_wrong) at those positions, from the same logits; ``stats`` collects their margins.
     """
     base = model.get_base_model()
     targets = labels[0, 1:]
     positions = (targets != -100).nonzero()[:, 0]
+    rows = contrast.rows_for(positions.tolist(), contrasts) if contrasts and pair_weight else []
+    weight_sum = sum(w for _, _, _, w in rows) or 1.0
     # The default kernel on a T4 holds a full n x n attention matrix per head; the memory-efficient one does not.
     with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH]):
         hidden = base.model(input_ids=ids, use_cache=False).last_hidden_state[0, positions]
@@ -102,6 +108,17 @@ def backward_loss(model, ids, labels, scaler, scale: float, chunk: int = 96) -> 
         for start in range(0, len(positions), chunk):
             logits = base.lm_head(leaf[start:start + chunk])
             loss = torch.nn.functional.cross_entropy(logits.float(), targets[positions[start:start + chunk]], reduction="sum") / len(positions)
+            here = [(k - start, c, r, w) for k, c, r, w in rows if start <= k < start + chunk]
+            if here:
+                z = logits.float()[[k for k, _, _, _ in here]]
+                at = torch.arange(len(here), device=z.device)
+                margin = z[at, [c for _, c, _, _ in here]] - z[at, [r for _, _, r, _ in here]]
+                w = torch.tensor([w for _, _, _, w in here], device=z.device)
+                loss = loss + pair_weight * (w * -torch.nn.functional.logsigmoid(margin)).sum() / weight_sum
+                if stats is not None:
+                    stats["n"] = stats.get("n", 0) + len(here)
+                    stats["margin"] = stats.get("margin", 0.0) + float(margin.detach().sum())
+                    stats["right"] = stats.get("right", 0) + int((margin > 0).sum())
             scaler.scale(loss * scale).backward()
             total += loss.item()
         hidden.backward(gradient=leaf.grad)
@@ -139,7 +156,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--holdout-file", default=None, help="JSON list of sample ids kept out of training")
     ap.add_argument("--drop-held-notes", action="store_true", help="drop the notes of held-out samples instead of "
                     "refusing the notes file (fold models outside the validation set, e.g. --holdout-file fold:1)")
-    ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text")
+    ap.add_argument("--transcripts", default=None, help="JSON file or folder {audio: text} with out-of-fold ASR text; "
+                    "view:MAIN,OTHER,... for the readings view (lifemate.view)")
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--max-steps", type=int, default=0)
     ap.add_argument("--max-seq-len", type=int, default=3700)
@@ -162,6 +180,10 @@ def main(argv=None) -> dict:
                                                       "plan-only side example (prompts.PLAN_TAG; loss on the note only), "
                                                       "used once per run; the main conversations stay as without it and "
                                                       "test prompts never carry the tag. Same values as --notes")
+    ap.add_argument("--pairs", default=None, help="preference pairs (probe_pairs.py; a path or auto:NAME): each adds a "
+                                                  "contrast at the first token where the gold step and the wrong step part, "
+                                                  "inside its own training conversation (contrast.py)")
+    ap.add_argument("--pair-weight", type=float, default=0.5, help="weight of the pair contrast against the SFT loss")
     ap.add_argument("--save-every", type=int, default=100, help="optimizer steps between adapter saves")
     ap.add_argument("--snapshot-epochs", default="", help="e.g. 1.0,1.5: also keep the adapter as adapter_e<mark> once past each mark")
     ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
@@ -179,10 +201,14 @@ def main(argv=None) -> dict:
     catalog = data.load_catalog("train", root)
     holdout = data.id_set(args.holdout_file) if args.holdout_file else set()
     items = [i for i in items if i["id"] not in holdout]
-    noisy = None
+    noisy = readings = None
     if args.transcripts:
-        from .infer import load_transcripts
-        noisy = load_transcripts(args.transcripts)
+        from .infer import load_readings, load_transcripts
+        noisy = load_transcripts(args.transcripts, {i["audio"] for i in items})  # a view: on the latest requests only
+        if args.transcripts.startswith("view:"):  # the readings view: synthetic texts need the plain readings too
+            readings = load_readings(args.transcripts)
+            braced = sum("{" in t for t in noisy.values())
+            print(f"readings view from {len(readings)} readings: braces in {braced} of {len(noisy)} clips", flush=True)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -221,6 +247,9 @@ def main(argv=None) -> dict:
             raise SystemExit("--notes-aux needs --denoise: the note follows the restated request")
         aux_notes = load_notes(args.notes_aux, holdout, args.drop_held_notes)
 
+    pairs_of = contrast.load_pairs(args.pairs, holdout) if args.pairs else {}
+    contrasts_of, pair_report = {}, {"attached": 0, "skipped": 0, "conversations": 0}
+
     def add(item: dict, texts: dict) -> None:
         rename = None
         if args.mask_names and mask_rng.random() < args.mask_names:
@@ -229,6 +258,14 @@ def main(argv=None) -> dict:
         ids, labels = encode_conversation(item, texts, catalog, tok, args.denoise, args.max_seq_len, args.tool_drop, drop_rng, history_ok,
                                           rename, note)
         if len(ids) <= args.max_seq_len:
+            if item.get("id") in pairs_of:  # after encoding: pairs draw no random numbers, so the data stays as without them
+                found, skipped = contrast.locate(ids, labels, item, pairs_of[item["id"]],
+                                                 tok if rename is None else (lambda t: tok(rename(t))), args.denoise, note)
+                pair_report["attached"] += len(found)
+                pair_report["skipped"] += skipped
+                if found:
+                    contrasts_of[len(encoded)] = found
+                    pair_report["conversations"] += 1
             encoded.append((torch.tensor([ids]), torch.tensor([labels])))
             masked.append(rename is not None)
             noted.append(note is not None)
@@ -247,20 +284,34 @@ def main(argv=None) -> dict:
             path = Path(__file__).parent / _BUNDLED_SYNTH[spec] if spec in _BUNDLED_SYNTH else Path(spec)
             synth += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
         print(f"synthetic conversations: {len(synth)} from {args.synth}", flush=True)
-        noise = None
-        if noisy is not None:
+        noise = bank = None
+        if readings is not None:
+            # Views for texts without audio replay how the real readings heard each word (independent confusion noise
+            # offers the right word in braces far more often than real readings do: view_check.py).
+            bank = view.ReadingsBank.from_rows([(ref, [r.get(audio, "") for r in readings]) for i in items
+                                                for audio, ref in prompts.gold_transcripts(i).items() if audio in readings[0]])
+            view_rng = random.Random(args.seed + 17)
+            print(f"readings bank: {len(bank.seen)} said words, {len(bank.bank)} with disagreements", flush=True)
+        elif noisy is not None:
             pairs = [(ref, noisy[audio]) for i in items for audio, ref in prompts.gold_transcripts(i).items() if audio in noisy]
             noise = ConfusionNoise.from_pairs(pairs)
             print(f"noise model: WER {noise.wer:.3f}, {len(noise.table)} confused words", flush=True)
         for item in synth:
             texts = prompts.gold_transcripts(item)
-            add(item, {a: noise.apply(t, drop_rng) for a, t in texts.items()} if noise else texts)
+            if bank is not None:  # a simulated view on the latest request, the simulated main reading elsewhere
+                add(item, {a: bank.view(t, view_rng) if a == item["audio"] else bank.readings(t, view_rng)[0]
+                           for a, t in texts.items()})
+            else:
+                add(item, {a: noise.apply(t, drop_rng) for a, t in texts.items()} if noise else texts)
     sizes = sorted(e[0].shape[1] for e in encoded)
     print(f"encoded {len(encoded)} conversations ({real} real) from {len(items)} samples, mean {sum(sizes) / len(sizes):.0f} tokens, longest {sizes[-1]}", flush=True)
     if args.mask_names:
         print(f"made-up tool names in {sum(masked)} of {len(masked)} conversations", flush=True)
     if args.notes:
         print(f"worked notes in {sum(noted)} of {len(noted)} conversations", flush=True)
+    if args.pairs:
+        print(f"pair contrasts: {json.dumps(pair_report)}, weight {args.pair_weight}", flush=True)
+        contrast.write_report(out / "pairs_attached.json", pair_report)
 
     n_main = len(encoded)
     if aux_notes:
@@ -307,6 +358,7 @@ def main(argv=None) -> dict:
 
     model.train()
     done = False
+    pair_stats = {}
     while not done:
         if order is None:
             order, position = schedule.epoch_order(n_main, side, epoch), 0
@@ -318,7 +370,9 @@ def main(argv=None) -> dict:
             position += 1
             try:
                 with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
-                    running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum)
+                    running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / args.grad_accum,
+                                             contrasts=contrasts_of.get(order[position - 1]),
+                                             pair_weight=args.pair_weight, stats=pair_stats)
             except torch.cuda.OutOfMemoryError:  # one long sample must not cost hours of training
                 print(json.dumps({"skipped_tokens": ids.shape[1], "step": step}), flush=True)
                 optim.zero_grad(set_to_none=True)
@@ -341,8 +395,12 @@ def main(argv=None) -> dict:
                                   "loss": round(running / (args.grad_accum * (20 if step % 20 == 0 else 1)), 4),
                                   "lr": round(lr_at(step), 7), "elapsed_min": round((time.monotonic() - started) / 60, 1),
                                   "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
-                                  "rss_gb": round(rss_gb(), 1)}), flush=True)
+                                  "rss_gb": round(rss_gb(), 1),
+                                  **({"pair_margin": round(pair_stats["margin"] / pair_stats["n"], 3),
+                                      "pair_right": round(pair_stats["right"] / pair_stats["n"], 3),
+                                      "pairs_seen": pair_stats["n"]} if pair_stats.get("n") else {})}), flush=True)
                 running = 0.0
+                pair_stats.clear()
             if step % args.save_every == 0:  # a killed process must not lose hours of training
                 model.save_pretrained(out / "adapter")
             for mark in snapshots:  # the folder is the record, so a restarted process does not save one twice

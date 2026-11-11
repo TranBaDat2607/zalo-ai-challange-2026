@@ -54,6 +54,11 @@ def main(argv=None) -> None:
     ap.add_argument("--first-tokens", type=int, default=0, help="token limit of the first turn (worked notes); 0 = --max-new-tokens")
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--denoise", action="store_true")
+    ap.add_argument("--view-adapters", default=None,
+                    help="the readings view (lifemate.view, ASR_IMPROVEMENT_PLAN.md): --asr is then the base Whisper folder, "
+                         "and these adapters, joined by '+' in the training order, give the main reading (the mean of "
+                         "their deltas, merged at load time) and, for the latest request, each adapter's own reading, "
+                         "in braces where they disagree with the main one (asr.WhisperReadings)")
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
     ap.add_argument("--lookup", type=int, default=0, help="speed only: prompt-lookup drafts of up to N tokens (0 = off; see infer.Generator)")
@@ -67,7 +72,7 @@ def main(argv=None) -> None:
 
     import torch
 
-    from . import asr, data, models, prompts
+    from . import asr, data, models, prompts, view
     from .infer import Generator, merge_readings, run_agent
 
     seed_all(args.seed)
@@ -87,10 +92,14 @@ def main(argv=None) -> None:
         items = items[: args.limit]
     items = items[args.shard::args.shards]
 
-    readers = [asr.load(p) for p in args.asr.split(",")]
+    if args.view_adapters:
+        readers = [asr.WhisperReadings(args.asr, args.view_adapters)]
+    else:  # without the view, differing readings of several --asr models are joined by ' | '
+        readers = [asr.load(p) for p in args.asr.split(",")]
     tokenizer, model = models.load_llm(args.llm)
     model.eval()
-    params = models.count_parameters(model)["total"] + sum(sum(p.numel() for p in r.model.parameters()) for r in readers)
+    params = models.count_parameters(model)["total"] + sum(getattr(r, "distinct_parameters", None) or
+                                                           sum(p.numel() for p in r.model.parameters()) for r in readers)
     print(f"{split}: {len(items)} samples, {params / 1e9:.3f}B parameters in total", flush=True)
     if params >= 6e9:
         raise SystemExit("over the 6B parameter limit")
@@ -109,8 +118,12 @@ def main(argv=None) -> None:
                 env = tool_env(split, item["id"], root=root)  # exactly one per sample
                 audio = [t["audio"] for t in item["history"] if t["role"] == "user" and t.get("audio")] + [item["audio"]]
                 paths = [str(Path(root) / split / a) for a in audio]
-                readings = [r.transcribe(paths, 8) for r in readers]
-                texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}
+                if args.view_adapters:  # braces on the latest request only, as in training (audio[-1] is the latest)
+                    got = readers[0].transcribe(paths, 8, alternatives=[len(paths) - 1])
+                    texts = {a: view.build(r[0], r[1:]) if len(r) > 1 else r[0] for a, r in zip(audio, got)}
+                else:
+                    readings = [r.transcribe(paths, 8) for r in readers]
+                    texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}
                 stats = run_agent(gen, env, prompts.prompt_text(item, texts, catalog), start + args.budget_s, args.max_steps,
                                   denoise=args.denoise, catalog=catalog, broaden=args.broaden_search,
                                   first_tokens=args.first_tokens)
