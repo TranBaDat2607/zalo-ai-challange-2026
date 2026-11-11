@@ -430,11 +430,20 @@ def make_relisten(backend, item: dict, texts: dict, catalog: dict, audio_path: s
     return relisten
 
 
-def load_transcripts(path: str) -> dict:
+def load_transcripts(path: str, latest: set = None) -> dict:
     """{audio path: text} from a JSON file or from every *.json under a folder.
 
     A comma-separated list merges several ASR systems: the model sees each differing reading, split by " | ".
+    'view:MAIN,OTHER,...' gives the readings view (lifemate.view): the main reading, with the others in braces where
+    they disagree with it; with ``latest`` (the latest requests' clips) only those get braces and every other clip
+    keeps the main reading, since a perfect hearing of earlier turns adds nothing (log.md, Stage 0 (b): 79.78 with only
+    the latest request said right, 79.46 with every turn).
     """
+    if path.startswith("view:"):
+        from . import view
+        main, *others = load_readings(path)
+        return {audio: view.build(text, [o.get(audio, "") for o in others]) if latest is None or audio in latest else text
+                for audio, text in main.items()}
     if "," in path:
         parts = [load_transcripts(p) for p in path.split(",")]
         return {audio: merge_readings([part.get(audio, "") for part in parts]) for audio in parts[0]}
@@ -450,6 +459,11 @@ def load_transcripts(path: str) -> dict:
     for f in files:
         out.update(json.loads(f.read_text(encoding="utf-8")))
     return out
+
+
+def load_readings(spec: str) -> list:
+    """[{audio: text}] of each reading in a 'view:MAIN,OTHER,...' spec, the main reading first."""
+    return [load_transcripts(p) for p in spec[len("view:"):].split(",")]
 
 
 def merge_readings(texts: list) -> str:
@@ -506,7 +520,7 @@ def worker(args) -> None:
     model.eval()
     print("llm parameters", models.count_parameters(model), flush=True)
     gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias, lookup=args.lookup)
-    transcripts = None if args.transcripts == "gold" else load_transcripts(args.transcripts)
+    transcripts = None if args.transcripts == "gold" else load_transcripts(args.transcripts, {i["audio"] for i in items})
     fold_of, backend, loaded = {}, None, None
     if args.relisten_asr:  # method A's second pass; with '{fold}', each sample uses the fold model that never saw it
         from . import asr
