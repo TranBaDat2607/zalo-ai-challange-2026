@@ -3978,3 +3978,15 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
 - **Gate after fixes (`data_gate.py`, T8/T9 added; Gemini-text particle share reported for T7/T8/T9):** all files pass.
 - **Final mix (full):** 9,792 rows, ≈ 16.3 M tokens (chars/2.37), 4,748 distinct answers; copies per sample: 4 for 1,487
   samples; ask 12.9 % / none 8.3 % (train 14.0 / 7.2). Fold 0: 7,855 rows, ≈ 12.5 M tokens.
+
+### 13 Nov 01:40 GMT+7: agy account 2 — T8 complete, review round 1 at 45 %; quota again
+
+- Account 2 (logged in by the user 01:20) gave 69 calls ≈ 1.77 M agy tokens before "Individual quota reached" (account
+  1: 230 calls ≈ 2.53 M). Calls are now larger (T8 25 requests, review 40 pairs); T8 calls averaged ~39 k tokens.
+- **T8 done:** all 901 swaps have Gemini rewordings (1,802 variants); 890 rows use a Gemini text, 11 the substitution.
+- **Review round 1** (`agy_review.py`, 53/119 calls): 2,120 T7 variants judged, **130 "different" (6.1 %)**, e.g. "nhắn SMS"
+  → "nhắn tin" (channel lost), Zalo dropped, "lưu trữ" (archive) → "lưu", message content dropped, an action added
+  ("bật" before "giảm"). Flagged variants are dropped (no rewrite yet); 2,646 variants (rest of T7 + all T8) not yet
+  reviewed.
+- Rebuilt T7 (2,834 → gate 2,832) and T8 (900), regated (all pass), remixed: full 9,774 rows ≈ 16.25 M tokens,
+  4,753 distinct answers, ask 12.9 % / none 8.3 %.

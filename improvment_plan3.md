@@ -104,6 +104,30 @@ WSP: model đang hỏi ít, không phải hỏi nhiều).
   thì lọt, vì đó là luật của chính validator của ban tổ chức.
 - Bài học: model đang được train trên bản đọc `medium`, còn khi thi nó nghe `avg5`. T2a lấp khoảng cách đó.
 
+### Sửa 13/11 01:00: bớt lặp đáp án, thêm đáp án mới (T8, T9), review bằng Gemini
+
+- **Vấn đề đo được:** 92 % dữ liệu mới lấy lại tình huống của mẫu train, và T2a/T2b/T7 giữ **nguyên** đáp án: mỗi mẫu
+  train quay lại ~7 lần (tối đa 12) với cùng lời gọi, sau 2 epoch aux-full4 đã học = chủ yếu học thuộc. "Ngoài phạm vi"
+  9,7 % (train 7,2 %), riêng T3 14 %. Sàng lọc drills fold 0 (15,6 % token bài tập) đã mất 1,92 điểm, giảm rải rác
+  không theo kiểu lỗi nào → dữ liệu lệch dạng/lặp có thể kéo cả model.
+- **Giới hạn bản sao (`scripts/p3/make_mix.py`):** mỗi mẫu train tối đa **4** bản cùng đáp án, chọn theo thứ tự: bản
+  đọc avg5 (thứ model nghe khi thi), câu Gemini viết lại, nhiễu tổng hợp T2b, các bản đọc khác. T8 tối đa 6 bản/nguồn.
+  T5 cắt để "không gọi gì" ≤ train + 1 điểm. T3: câu ngoài phạm vi trong 35 % gói (trước 60 %).
+- **T8 — đổi một giá trị (`make_t8.py`):** trong câu thật, đổi một thứ được nói ra: một bản ghi có tên (danh bạ, thiết
+  bị, lịch, nhóm chat, người thụ hưởng, sách...) thành bản ghi khác cùng loại trong state của mẫu, hoặc một số nguyên
+  (tiền, phút, độ, phần trăm...) thành giá trị khác cùng độ tròn. Chuỗi lời gọi mới chạy lại trên state train của mẫu;
+  loại nếu: lệnh ghi đổi kết quả, tham số chép từ kết quả đã đổi (tiền quy đổi), câu có từ điều kiện/ngưỡng (khi đổi số),
+  bản ghi có trạng thái dưới điều kiện, bản ghi mới đã có trong lịch sử. Gemini viết lại câu giữ nguyên giá trị; số viết
+  theo thói quen của bản đọc avg5 của chính câu nguồn.
+- **T9 — yêu cầu mới (`make_t9.py`):** Gemini viết yêu cầu + lời gọi trong state thật (spec tool, dữ liệu app, 3 ví dụ thật
+  cùng app); lượt Gemini thứ hai **không thấy đáp án** phải ra cùng lời gọi; chạy lại được, mọi ID lấy từ kết quả đọc
+  trước, ngày/giờ nói khớp giờ ISO. Thử 8 lô: giữ 72 %.
+- **Review (`agy_review.py`):** Gemini xét từng câu viết lại của T7/T8 "có cùng yêu cầu không"; câu sai được viết lại kèm
+  lý do rồi xét lại.
+- **Quota agy:** một tài khoản ≈ 230 lần gọi ≈ 2,5 M token (≈ 9 nghìn token cố định mỗi lần gọi), reset sau 7 ngày. Tài
+  khoản 1 hết lúc 00:58 13/11; từ tài khoản 2 mỗi lần gọi gom nhiều việc hơn (T8 25 câu, review 40 cặp, T9 8 yêu cầu).
+  Chỉ dùng agy (key Gemini trả phí đã xoá theo yêu cầu).
+
 ## 3. Cách train: mỗi tài khoản một model trên 2 GPU, học hết dữ liệu một lượt
 
 - **Không train lại từ đầu.** Model tiếp tục một adapter có sẵn (`train --init-adapter`, LoRA r32 tải vào làm trọng số
