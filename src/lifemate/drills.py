@@ -22,7 +22,7 @@ WEEKDAY_WORDS = ["thứ hai", "thứ ba", "thứ tư", "thứ năm", "thứ sáu
 DRILL_TAG = "\n[Bài tập: chỉ ghi giá trị của {params}]"
 # share of numbers written in digits before each unit, as the averaged speech model writes the training pool's latest
 # requests (measured by scripts/drills/drill_gate.py on outputs/readings/avg5_train.json; the gate checks the drills)
-DIGIT_SHARE = {"giờ": 0.20, "phút": 0.68, "nghìn": 0.39, "ngàn": 0.39, "triệu": 0.69, "độ": 0.78, "phần trăm": 0.64,
+DIGIT_SHARE = {"giờ": 0.20, "phút": 0.58, "nghìn": 0.39, "ngàn": 0.39, "triệu": 0.69, "độ": 0.78, "phần trăm": 0.64,
                "chỗ": 0.28, "tiếng": 0.0, "": 0.1}
 
 # --------------------------------------------------------------------------------------------------- number words
@@ -86,9 +86,20 @@ def say_number(n: int, rng: random.Random, short_ok: bool = True, unit_follows: 
     return f"{head} {tail}"
 
 
+_DIGIT_ACC: dict = {}  # per unit: error diffusion, so a small family still meets its share (reset by generate)
+
+
+def use_digits(unit: str, rng: random.Random) -> bool:
+    """Digits or words before ``unit``: exactly ``DIGIT_SHARE`` of the cases over a run, random phase per unit."""
+    acc = _DIGIT_ACC.get(unit)
+    acc = (rng.random() if acc is None else acc) + DIGIT_SHARE.get(unit, 0.1)
+    _DIGIT_ACC[unit] = acc - (acc >= 1)
+    return acc >= 1
+
+
 def number_text(n: int, unit: str, rng: random.Random, short_ok: bool = True) -> str:
     """``n`` as the speech model writes it before ``unit``: words, or digits with ``DIGIT_SHARE``."""
-    if rng.random() < DIGIT_SHARE.get(unit, 0.1) and n < 10**6:
+    if n < 10**6 and use_digits(unit, rng):
         return str(n)
     return say_number(n, rng, short_ok)
 
@@ -177,7 +188,7 @@ def spoken_hour(h: int) -> int:
 
 def clock_text(h: int, m: int, rng: random.Random) -> str:
     """The clock reading of h:m without its part of day ("bảy rưỡi", "tám giờ kém mười lăm", "9 giờ 15")."""
-    digits = rng.random() < DIGIT_SHARE["giờ"]
+    digits = use_digits("giờ", rng)
     num = (lambda x: str(x)) if digits else (lambda x: two_digits(x, rng))
     if m == 0:
         return f"{num(spoken_hour(h))} giờ" + (" đúng" if rng.random() < 0.05 else "")
@@ -211,7 +222,7 @@ def parse_clock(text: str, part: str) -> tuple:
 
 PRONOUNS = [("em", 385), ("anh", 246), ("tôi", 239), ("chị", 198), ("mình", 84), ("con", 81), ("cô", 78), ("chú", 43),
             ("tớ", 25), ("tui", 15)]
-ENDINGS = {"north": ["nhé", "nhé", "với", "nhé", "giúp {p} với", "hộ {p} nhé", "nhé", "", "", "với nhé"],
+ENDINGS = {"north": ["nhé", "nhé", "với", "nhé", "nhé", "giúp {p} với", "hộ {p} nhé", "nhé", "", "", "với nhé"],
            "south": ["nha", "nha", "nha", "nha", "giùm {p} nha", "nghe", "nghen", "", "giùm {p}", "hen"],
            "central": ["nghe", "nghe", "nha", "", "giùm {p} nghe", "giùm {p} với"]}
 # the helper word a region uses in a frame's "giúp" (measured shares in the pool's readings: giúp .21, giùm .15)
@@ -265,7 +276,7 @@ def day_phrase(ctx: Ctx, day: datetime, part: str):
     if delta == -1:
         return f"{part} qua" if part in ("sáng", "trưa", "chiều", "tối") else None, "yesterday"
     wd = day.weekday()
-    if 3 <= delta <= 6:
+    if 3 <= delta <= 6 and wd != 6:  # bare "chủ nhật" is left out: train gold reads it both ways (train_0701)
         return f"{part} {WEEKDAY_WORDS[wd]}{rng.choice(['', ' này', ' tuần này']) if delta < 7 - now.weekday() else ''}", "weekday"
     if 7 <= delta <= 13 and wd < now.weekday() and delta == (wd - now.weekday()) % 7 + 7 - 7 * (wd >= now.weekday()):
         return f"{part} {WEEKDAY_WORDS[wd]} tuần {rng.choice(['sau', 'tới', 'sau'])}", "next week"
@@ -274,7 +285,7 @@ def day_phrase(ctx: Ctx, day: datetime, part: str):
 
 def say_day(d: int, rng: random.Random) -> str:
     """A day of the month: "mười bảy", "hai mốt", "hai mươi hai", sometimes digits."""
-    if rng.random() < DIGIT_SHARE[""]:
+    if use_digits("", rng):
         return str(d)
     return two_digits(d, rng, short=d > 20 and d % 10 == 1 and rng.random() < 0.6)
 
@@ -565,7 +576,7 @@ def drill_from_data(ctx: Ctx) -> dict:
         word = rng.choice(["muộn thêm", "trễ", "lùi", "muộn hơn"]) if later else rng.choice(["sớm hơn", "sớm lên", "lên sớm"])
         sign = 1 if later else -1
         ns, ne = start + sign * timedelta(minutes=shift), end + sign * timedelta(minutes=shift)
-        text = f"Dời lịch {title.lower()} {word} {shift_text}"
+        text = f"Dời {'giúp ' + ctx.who + ' ' if rng.random() < 0.45 else ''}lịch {title.lower()} {word} {shift_text}"
         target = {"start": iso(ns), "end": iso(ne)}
         form = "data/move"
         if kind == "move+before":
@@ -577,7 +588,7 @@ def drill_from_data(ctx: Ctx) -> dict:
             form = "data/move+before"
         return {"family": "chain", "form": form, "text": text + ctx.end(), "data": data, "target": target, "checks": checks}
     word = rng.choice(["trước giờ đó", "trước giờ hẹn", "sớm hơn giờ hẹn", "trước"])
-    text = rng.choice([f"Đặt xe đón {ctx.who} {word} {shift_text}{ctx.end()}",
+    text = rng.choice([f"Đặt xe đón {ctx.who} {word} {shift_text}{ctx.end()}", f"Đặt giúp {ctx.who} xe đón {word} {shift_text}{ctx.end()}",
                        f"Nhắc {ctx.who} {word} {shift_text}{ctx.end()}"])
     param = "schedule_time" if "xe" in text else "time"
     return {"family": "chain", "form": "data/before", "text": text, "data": data,
@@ -598,7 +609,7 @@ def drill_date(ctx: Ctx) -> dict:
             wd = rng.randrange(7)
             if kind == "weekday":
                 delta = (wd - now.weekday()) % 7
-                if delta == 0:
+                if delta == 0 or wd == 6:  # bare "chủ nhật": train gold reads it both ways (train_0701)
                     continue
                 said = WEEKDAY_WORDS[wd] + (rng.choice(["", " này"]) if delta < 7 - now.weekday() or wd == 6 else "")
                 if delta >= 7 - now.weekday() and wd != 6:  # past this week's Sunday: only the bare weekday
@@ -629,8 +640,11 @@ def drill_amount(ctx: Ctx) -> dict:
     """Money and counts: spoken amounts, percentages, degrees, seats, shopping quantities, foreign
     currency, savings terms and simple arithmetic on a read value."""
     rng = ctx.rng
-    kind = _pick(rng, [("money", 38), ("money bare", 8), ("percent", 9), ("degrees", 9), ("count", 7), ("quantity", 8),
-                       ("currency", 7), ("savings", 6), ("arith", 8)])
+    kinds = [("money", 38), ("money bare", 8), ("percent", 9), ("degrees", 9), ("count", 7), ("quantity", 8),
+             ("currency", 15), ("savings", 6), ("arith", 8)]
+    if _AMOUNT_ONLY:
+        kinds = [(k, w) for k, w in kinds if k in _AMOUNT_ONLY]
+    kind = _pick(rng, kinds)
     if kind == "quantity":
         v = _pick(rng, [(1, 3), (2, 5), (3, 4), (4, 2), (5, 2), (6, 1), (10, 1), (12, 1)])
         item = rng.choice(["hộp sữa", "chai nước mắm", "gói mì", "cân táo", "kí thịt", "bịch khăn giấy", "lốc nước suối",
@@ -644,7 +658,7 @@ def drill_amount(ctx: Ctx) -> dict:
         v = _pick(rng, [(x, 1) for x in (50, 100, 200, 300, 400, 500, 1000, 1500, 2000, 4500, 80000)])
         cur = rng.choice(["đô", "đô Mỹ", "ơ-rô", "yên"] if v < 10000 else ["yên", "won"])
         said = say_number(v, rng, unit_follows=True)
-        if v >= 1000 and rng.random() < DIGIT_SHARE["nghìn"]:
+        if v >= 1000 and use_digits("nghìn", rng):
             said = f"{v / 1000:g} {rng.choice(['nghìn', 'ngàn'])}".replace(".", ",")
         text = rng.choice([f"Đổi {said} {cur} ra tiền Việt được bao nhiêu", f"Tính hộ {ctx.who} {said} {cur} ra tiền Việt",
                            f"{said.capitalize()} {cur} quy ra tiền Việt là bao nhiêu"])
@@ -670,17 +684,17 @@ def drill_amount(ctx: Ctx) -> dict:
             return {"family": "amount", "form": form, "text": text, "target": {"amount": value}, "checks": [("number", said, k)]}
         else:
             value = _pick(rng, [(x, 1) for x in (20_000, 30_000, 50_000, 100_000, 150_000, 200_000, 250_000, 300_000, 500_000,
-                                                  1_000_000, 1_500_000, 2_000_000, 2_400_000, 3_000_000, 5_000_000, 12_500_000,
+                                                  1_000_000, 1_500_000, 2_000_000, 2_400_000, 2_500_000, 3_000_000, 3_500_000, 5_000_000, 12_500_000,
                                                   40_000_000, 35_000, 45_000, 120_000)])
             unit = "triệu" if value >= 10**6 else "nghìn"
-            if rng.random() < DIGIT_SHARE[unit]:
+            if use_digits(unit, rng):
                 said = (f"{value // 10**6} triệu" if value % 10**6 == 0 else f"{value / 10**6:g} triệu".replace(".", ",")) \
                     if value >= 10**6 else f"{value // 1000} {rng.choice(['nghìn', 'ngàn'])}"
             else:
                 said = say_number(value, rng)
             form = ("triệu rưỡi" if "triệu rưỡi" in said else "triệu" if "triệu" in said else
                     "chục nghìn" if "chục" in said else "digits" if any(c.isdigit() for c in said) else "nghìn")
-        text = rng.choice([f"Chuyển cho Lan {said} qua ví{ctx.end()}", f"Nạp {said} tiền điện thoại cho {ctx.who}{ctx.end()}",
+        text = rng.choice([f"Chuyển cho Lan {said} qua ví{ctx.end()}", f"Chuyển giúp {ctx.who} {said} cho Lan qua ví{ctx.end()}", f"Nạp {said} tiền điện thoại cho {ctx.who}{ctx.end()}",
                            f"Chuyển {said} từ tài khoản thanh toán{ctx.end()}", f"Gửi tiết kiệm {said}{ctx.end()}"])
         return {"family": "amount", "form": form, "text": text, "target": {"amount": value}, "checks": [("number", said, value)]}
     if kind == "percent":
@@ -717,6 +731,41 @@ def drill_amount(ctx: Ctx) -> dict:
                 "target": {"temperature": t0 - dt}, "checks": [("number", said, dt)]}
     return {"family": "amount", "form": "arith", "text": text, "data": data,
             "target": {"threshold_kwh": base - d if down else base + d}, "checks": [("number", said, d)]}
+
+
+_AMOUNT_ONLY = None
+MONEY_KINDS = {"money", "money bare", "currency", "savings"}
+
+
+def _only(kinds):
+    def fn(ctx):
+        global _AMOUNT_ONLY
+        _AMOUNT_ONLY = kinds
+        try:
+            return drill_amount(ctx)
+        finally:
+            _AMOUNT_ONLY = None
+    fn.__name__ = "drill_amount_" + ("money" if kinds == MONEY_KINDS else "number")
+    return fn
+
+
+drill_money = _only(MONEY_KINDS)
+drill_number = _only({"percent", "degrees", "count", "quantity", "arith"})
+# error category (scripts/drills/error_mix.py) -> the families that drill it, with their shares inside the category
+CATEGORY_FAMILIES = {"datetime": [("clock", 0.7), ("relative", 0.15), ("from_data", 0.15)], "date": [("date", 1.0)],
+                     "hh:mm": [("rule", 1.0)], "minutes": [("span", 1.0)], "money": [("money", 1.0)],
+                     "number": [("number", 1.0)], "id": [("from_data", 1.0)]}
+
+
+def set_mix(weights: dict) -> None:
+    """Family shares from error-category weights (error-driven mix, log.md 12 Nov): replaces ``FAMILIES``."""
+    by_name = {"clock": drill_clock, "relative": drill_relative, "from_data": drill_from_data, "date": drill_date,
+               "rule": drill_rule, "span": drill_span, "money": drill_money, "number": drill_number}
+    shares = {}
+    for cat, w in weights.items():
+        for fam, part in CATEGORY_FAMILIES[cat]:
+            shares[fam] = shares.get(fam, 0.0) + w * part
+    FAMILIES[:] = [(by_name[f], v) for f, v in shares.items() if v > 0]
 
 
 FAMILIES = [(drill_span, 0.27), (drill_clock, 0.20), (drill_rule, 0.03), (drill_relative, 0.05), (drill_date, 0.18),
@@ -765,6 +814,7 @@ def generate(contexts: list, n: int, seed: int, per_pack: tuple = (4, 6), avoid:
     times). Returns packs: {"now", "drills": [...]}. The families' shares follow ``FAMILIES``; the from-data family's
     span and chain drills count towards those shares in the gate."""
     rng = random.Random(seed)
+    _DIGIT_ACC.clear()
     packs, made = [], 0
     while made < n:
         now = datetime.fromisoformat(rng.choice(contexts))
