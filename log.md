@@ -3706,3 +3706,23 @@ The 09:05 machine restart killed the background job that pushes folds 1-3 at the
 - **Rule (fixed now):** PASS if the mean gain is at least **+1.0** and neither half (random / held-out apps) is more than
   1.0 below. PASS → the four-fold test once fold models exist, plus the time guard of improve_plan.md section 5.
   FAIL → step 3 closed, no second try. Reported, not deciding: seconds per request, asks, turns outvoted.
+
+**Step 1c result (12 Nov ~10:45 GMT+7, `chmchm1201/lifemate-nbest-check`, acc3).** Both GPUs exit 0 (26.0 and
+13.7 min), hypotheses for all 1,545 latest requests (4.94 distinct per request; the best beam equals the greedy main
+reading on 82.5 %). `nbest_check.py` (rows `outputs/nbest-check/nbest/nbest_check.json`):
+
+| latest requests | right word offered (of misheard key words) | words added by braces |
+|---|---|---|
+| today (five single readings) | 214 / 629 = 34.0 % | 2.9 |
+| + beam hypotheses | **231 / 629 = 36.7 %** | 3.49 |
+| beam hypotheses alone | 150 / 629 = 23.8 % | 1.07 |
+| validation 386: today → with beams | 64 → 65 of 183 (35.0 → 35.5 %) | 3.28 → 3.86 |
+
+Time of the beam decode on a T4: mean 1.33 s, p95 2.31 s, max 5.44 s.
+- Rule: (1) 36.7 % < 50 % **FAIL**; (2) 3.49 ≤ 5.8 yes; (3) 1.33 ≤ 1.5 s yes. **Step 1c DROPPED** (no second try).
+- Why: the beams of the averaged model mostly vary the words the five copies already dispute; where all five copies
+  share a mistake, the averaged model's runner-ups share it too (17 more words offered out of 415 not offered today).
+  Not deciding, a loose ceiling: the right word appears anywhere in some single reading's text for 53.9 % of the
+  misheard key words, anywhere in some beam's text for 46.4 %, in either for 63.6 % (word anywhere in the text, not
+  at its place, so far above what a brace can show). A different model family (step 1b) stays the route for the
+  shared mistakes.
