@@ -4,19 +4,16 @@
 
 A pack takes one sample's context (time, profile, installed apps: the tool list as a real prompt shows it) and asks
 for the first tool of several requests. Requests come from train samples without history (their first call needs no
-earlier turn) and from the bundled synthetic conversations of the public-only apps (synth_samples.jsonl, written by
+earlier turn, in their real readings) and from the bundled synthetic conversations of the public-only apps (synth_samples.jsonl, written by
 scripts/make_synth.py from the public catalog only). In scope: every app the request's calls use is installed; the
 answer is the gold first call. Out of scope (~12 %): a one-app request (T5's rule: no "nếu") whose app and stand-ins
 are all missing; the answer is "none". Requests whose first call is an ask are left out.
 
 Each request is shown in one of its readings (train: avg5, medium, medium10, b, s2027, s2028; synthetic: T2b's
-hearing noise), and every (reading, answer) pair is used once, so no drill repeats. Tools are drawn rarest first, so
-frequent tools do not crowd out the rest (gate G7); a tool with fewer than six readings gets
-more hearings of its gold text through the same noise, and while a tool has fewer than MIN_DRILLS drills, half the
-packs take a real context in which its app is installed. Synthetic requests get the speech model's number writing
-(make_t6.asr_numbers) before the noise. When T7 has been collected, its kept variants of a train request
-join the readings (heard through the same noise).
-The fold-0 file leaves out the validation samples and removes the six held-out apps from every context.
+hearing noise), and every (reading, answer) pair is used once, so no drill repeats. Tools are drawn so frequent tools
+do not crowd out the rest (gate G7); a tool with fewer than six readings gets more hearings of its gold text through
+the same noise, and while a tool has fewer than MIN_DRILLS drills, half the packs take a real context in which its app
+is installed. Synthetic requests get the speech model's number writing (make_t6.asr_numbers) before the noise. The fold-0 file leaves out the validation samples and removes the six held-out apps from every context.
 """
 import argparse
 import copy
@@ -38,20 +35,9 @@ def apps_of(row: dict) -> set:
     return {c["name"].split(".")[0] for c in row["label"]["tool_calls"]} - {"sys"}
 
 
-def paraphrases() -> dict:
-    """{sample id: [kept T7 variants]} when scripts/t7/agy_paraphrase.py collect has run."""
-    path = common.OUT / "t7" / "paraphrases.jsonl"
-    out = defaultdict(list)
-    if path.exists():
-        for r in map(json.loads, path.read_text(encoding="utf-8").splitlines()):
-            if r["ok"]:
-                out[r["id"]].append(r["text"])
-    return out
-
-
 def requests(rows: list, synth: list, readings: dict, noise, seed: int) -> list:
     """[(text, tool, apps, one_app_ok)] of every usable request reading (and T7 variants, heard through the noise)."""
-    out, para = [], paraphrases()
+    out = []
     for r in rows + synth:
         calls = r["label"]["tool_calls"]
         if r["history"] or not calls or calls[0]["name"].startswith("sys."):
@@ -63,9 +49,8 @@ def requests(rows: list, synth: list, readings: dict, noise, seed: int) -> list:
             texts = {common.noisy(asr_numbers(r["audio_text"], random.Random(f"{seed}:{r['id']}:n{k}")), noise,
                                   random.Random(f"{seed}:{r['id']}:{k}"), keep) for k in range(3)}
         else:
-            texts = {readings[n][r["audio"]] for n in READS}
-            keep = common.protected(r)
-            texts |= {common.noisy(v, noise, random.Random(f"{seed}:{r['id']}:p{k}"), keep) for k, v in enumerate(para[r["id"]])}
+            texts = {readings[n][r["audio"]] for n in READS}  # the real readings only: paraphrases carry T7's
+            # politeness drift (gate G4), and tool choice needs the real hearings, not more wordings, so T7 stays out
         out += [(t, calls[0]["name"], apps, single) for t in sorted(texts)]
     # a tool with very few requests (alarm.list, video_meeting.create: one train sample each) gets more hearings of
     # its gold text, so it still reaches MIN_DRILLS (gate G7); the answer and the protected words stay the same
