@@ -3881,3 +3881,12 @@ cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 
   62.34 over three runs): +4. Never tested above 2 epochs. Speech: 5 → 10 epochs gave 8.87 → 8.71 % WER (saturated).
 - Not yet measured: the slope between 1.0, 1.5 and 2.0 epochs on validation. The 1.0 and 1.5 snapshots of `fold2`
   are still in `dangvudinh/lifemate-w1-llm`'s output (checked 17:00).
+
+## Plan 3: new data as the only improvement (12 Nov 2026, 18:30 GMT+7)
+
+The user's decision: no more method experiments; Fri 13 Nov builds data, Sat-Sun uses acc2-acc9 (240 GPU h), main is
+kept for the final run and Docker. Plan in `improvment_plan3.md`: data types T1-T7 (numbers; real other-reading
+variants and synthetic hearing noise; tool choice over 181 tools; ask pairs; out-of-scope; public-only-app synthesis
+from the catalog only; Gemini paraphrases) with gates G1-G7; continuation of existing adapters (`--init-adapter`),
+3.0 h stages; Friday fold-0 pilot A / A' / B (rules fixed in the plan, section 4); Saturday 32 chains × up to 4 stages
+from aux-full4; stage 3-4 and final-model rules fixed in section 5.
