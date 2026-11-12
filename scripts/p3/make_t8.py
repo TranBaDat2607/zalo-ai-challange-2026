@@ -415,17 +415,37 @@ def prepare(args) -> None:
     print(json.dumps({**stats, "swaps": len(swaps), "batches": (len(items) + 9) // 10}, ensure_ascii=False))
 
 
+BATCHES2, ANSWERS2 = OUT / "batches25", OUT / "answers25"  # items left after the first account's quota, 25 per call
+
+
 def run(args) -> None:
+    """Items whose batch has no answer yet are regrouped 25 per call (agy adds ~9k tokens to every call)."""
     import make_t9
-    todo = [b for b in sorted(BATCHES.glob("b*.json")) if not (ANSWERS / b.name).exists()]
+    BATCHES2.mkdir(parents=True, exist_ok=True)
+    if not any(BATCHES2.glob("b*.json")):
+        left = [it for b in sorted(BATCHES.glob("b*.json")) if not (ANSWERS / b.name).exists()
+                for it in json.loads(b.read_text(encoding="utf-8"))]
+        for k in range(0, len(left), 25):
+            (BATCHES2 / f"b{k // 25:04d}.json").write_text(json.dumps(left[k:k + 25], ensure_ascii=False, indent=1),
+                                                           encoding="utf-8")
+    todo = [b for b in sorted(BATCHES2.glob("b*.json")) if not (ANSWERS2 / b.name).exists()]
     if args.limit:
         todo = todo[:args.limit]
-    make_t9.run_batches(todo, ANSWERS, lambda batch: agy.prompt_of(batch), agy.SCHEMA, args, "t8")
+    make_t9.run_batches(todo, ANSWERS2, lambda batch: agy.prompt_of(batch), agy.SCHEMA, args, "t8")
 
 
 def collect(args) -> None:
-    agy.BATCHES, agy.ANSWERS, agy.OUT = BATCHES, ANSWERS, OUT
-    agy.collect(args)
+    rows = []
+    for k, (b, a) in enumerate([(BATCHES, ANSWERS), (BATCHES2, ANSWERS2)]):
+        if not a.exists():
+            continue
+        part = OUT / f"set{k}"
+        part.mkdir(exist_ok=True)
+        agy.BATCHES, agy.ANSWERS, agy.OUT = b, a, part
+        agy.collect(args)
+        rows += (part / "paraphrases.jsonl").read_text(encoding="utf-8").splitlines()
+    (OUT / "paraphrases.jsonl").write_text("".join(x + "\n" for x in rows), encoding="utf-8")
+    print(f"T8 variants: {len(rows)}")
 
 
 def build(args) -> None:

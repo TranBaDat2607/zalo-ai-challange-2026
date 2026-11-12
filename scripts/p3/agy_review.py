@@ -28,6 +28,7 @@ import agy_paraphrase as agy  # noqa: E402
 
 OUT = common.OUT / "review"
 VERDICTS = OUT / "verdicts.jsonl"
+PAIRS = 40  # pairs per call: agy adds ~9k tokens to every call, so fewer, larger calls stretch an account's quota
 REWRITES = OUT / "rewrites.jsonl"
 SOURCES = {"t7": common.OUT / "t7" / "paraphrases.jsonl", "t8": common.OUT / "t8" / "paraphrases.jsonl"}
 
@@ -96,20 +97,25 @@ def review_round(args, src: dict, rnd: int) -> list:
     done = latest_verdicts()
     todo = [(k, i, s, t) for k, i, s, t in variants() if key(i, s, t) not in done]
     print(f"round {rnd}: {len(todo)} variants to review", flush=True)
-    bdir, adir = OUT / f"check_b{rnd}", OUT / f"check_a{rnd}"
+    bdir, adir = OUT / f"check40_b{rnd}", OUT / f"check40_a{rnd}"
     bdir.mkdir(parents=True, exist_ok=True)
-    for f in bdir.glob("*.json"):
-        f.unlink()
-    for b in range(0, len(todo), 15):
+    pending = {x["key"] for f in bdir.glob("c*.json") for x in json.loads(f.read_text(encoding="utf-8"))}
+    todo = [] if pending else todo  # batches keep their make-up across a quota stop (answers are matched by file)
+    for b in range(0, len(todo), PAIRS):
         part = [{"key": key(i, s, t), "kind": k, "id": i, "style": s, "a": src[i], "b": t} for k, i, s, t in
-                todo[b:b + 15]]
-        (bdir / f"c{b // 15:04d}.json").write_text(json.dumps(part, ensure_ascii=False), encoding="utf-8")
+                todo[b:b + PAIRS]]
+        (bdir / f"c{b // PAIRS:04d}.json").write_text(json.dumps(part, ensure_ascii=False), encoding="utf-8")
 
     def prompt(batch):
         return CHECK.format(pairs="\n".join(f"- id: {x['key']}\n  A: {x['a']}\n  B: {x['b']}" for x in batch))
     files = [f for f in sorted(bdir.glob("c*.json")) if not (adir / f.name).exists()]
-    make_t9.run_batches(files, adir, prompt, SCHEMA_CHECK, args, "check")
+    stopped = None
+    try:
+        make_t9.run_batches(files, adir, prompt, SCHEMA_CHECK, args, "check")
+    except SystemExit as e:  # quota: keep what was answered, then stop
+        stopped = e
     flagged, n = [], Counter()
+    done = latest_verdicts()
     with open(VERDICTS, "a", encoding="utf-8") as fout:
         for f in sorted(bdir.glob("c*.json")):
             a = adir / f.name
@@ -118,7 +124,7 @@ def review_round(args, src: dict, rnd: int) -> list:
             ans = {str(x.get("id")): x for x in json.loads(a.read_text(encoding="utf-8"))["reply"] if isinstance(x, dict)}
             for x in json.loads(f.read_text(encoding="utf-8")):
                 v = ans.get(x["key"])
-                if v is None:
+                if v is None or x["key"] in done:
                     continue
                 same = bool(v.get("same"))
                 n["same" if same else "different"] += 1
@@ -127,6 +133,11 @@ def review_round(args, src: dict, rnd: int) -> list:
                 if not same:
                     flagged.append(rec)
     print(f"round {rnd}: {dict(n)}", flush=True)
+    if stopped:
+        raise stopped
+    if all((adir / f.name).exists() for f in bdir.glob("c*.json")):  # round complete: next round starts fresh
+        for f in list(bdir.glob("c*.json")) + list(adir.glob("c*.json")):
+            f.rename(f.with_name(f"done_r{rnd}_{f.name}"))
     return flagged
 
 
@@ -135,7 +146,7 @@ def rewrite_round(args, flagged: list, rnd: int) -> int:
         return 0
     rows = {r["id"]: r for r in common.load()["rows"]}
     swaps = {s["id"]: s for s in load_jsonl(common.OUT / "t8" / "swaps.jsonl")}
-    bdir, adir = OUT / f"rew_b{rnd}", OUT / f"rew_a{rnd}"
+    bdir, adir = OUT / f"rew20_b{rnd}", OUT / f"rew20_a{rnd}"
     bdir.mkdir(parents=True, exist_ok=True)
     for f in bdir.glob("*.json"):
         f.unlink()
@@ -148,15 +159,19 @@ def rewrite_round(args, flagged: list, rnd: int) -> int:
         keep = agy.anchors(base)
         items.append({"rid": f"r{len(items)}", "kind": x["kind"], "id": x["id"], "style": x["style"], "text": x["a"],
                       "keep": keep, "why": x["why"], "bad": x["b"]})
-    for b in range(0, len(items), 10):
-        (bdir / f"r{b // 10:04d}.json").write_text(json.dumps(items[b:b + 10], ensure_ascii=False), encoding="utf-8")
+    for b in range(0, len(items), 20):
+        (bdir / f"r{b // 20:04d}.json").write_text(json.dumps(items[b:b + 20], ensure_ascii=False), encoding="utf-8")
 
     def prompt(batch):
         return REWRITE.format(items="\n".join(
             f"- id: {x['rid']}\n  câu gốc: {x['text']}\n  kiểu nói: {agy.STYLES.get(x['style'], x['style'])}\n"
             f"  giữ nguyên: {json.dumps(x['keep'], ensure_ascii=False)}\n  lỗi lần trước: {x['why']}" for x in batch))
     files = [f for f in sorted(bdir.glob("r*.json")) if not (adir / f.name).exists()]
-    make_t9.run_batches(files, adir, prompt, SCHEMA_REWRITE, args, "rewrite")
+    stopped = None
+    try:
+        make_t9.run_batches(files, adir, prompt, SCHEMA_REWRITE, args, "rewrite")
+    except SystemExit as e:
+        stopped = e
     tool_words = {"app", "ứng", "dụng", "calendar", "sms", "ewallet", "api", "tool"}
     for name in common.load()["catalog"]:
         tool_words |= set(re.split(r"[._]", name.lower()))
@@ -178,6 +193,8 @@ def rewrite_round(args, flagged: list, rnd: int) -> int:
                                        "reasons": bad, "round": rnd, "replaces": x["bad"]}, ensure_ascii=False) + "\n")
                 made += not bad
     print(f"round {rnd}: {made} rewrites passed the lexical checks", flush=True)
+    if stopped:
+        raise stopped
     return made
 
 
