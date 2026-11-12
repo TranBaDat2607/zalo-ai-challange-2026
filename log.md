@@ -3911,3 +3911,15 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   validation sources), G6 (per-sample duplicates); file gates G3, G4 (vs avg5 readings), G5 8-gram overlap ≤ real
   fold-0 train (10.9 %), G7. Thresholds set after measuring (see improvment_plan3.md §2 "Kết quả thật"). All files pass.
   Kept: T2a 4,580, T2b 2,942, T3 494, T4 113, T5 395, T6 2,051 (full); ≈ 19.8 M tokens (≈ 2,050 per conversation).
+
+### T7 done, 12 Nov evening: Gemini rewordings → conversations (scripts/p3/make_t7.py)
+- User ran all 155 agy/Gemini batches (no quota hit). `collect` kept 2,964/3,090 variants (95.9 %): dropped lost-number
+  77, new-number 37, same-as-source 19, lost-anchor 9, app/tool word 2, length 2.
+- `make_t7.py`: each kept variant is one conversation of its sample — latest request = the variant heard through T2b
+  noise (numbers first written as the speech model writes them), restated to the clean variant (train sets audio_text as
+  the restatement target), gold calls/results and history unchanged. 2,962 full / 2,225 fold0 pass the gate, 6.1 M tokens.
+- Gate change: T7's requests are Gemini spoken-style rewordings with a polite particle ~99 % vs train's ~79 %. Text is
+  not Claude's to edit (only whole variants droppable) and nearly all are affected, so G4 reports the particle share for
+  T7 and keeps in_vocab + per-unit number mix hard. T3 now excludes paraphrases (tool choice needs real hearings), back
+  to a clean G4. All plan-3 files pass: T2a 4,580, T2b 2,942, T3 499, T4 113, T5 395, T6 2,051, T7 2,962 (full);
+  ≈ 25.9 M new tokens, ≈ 28.4 M with T1.

@@ -81,10 +81,18 @@ WSP: model đang hỏi ít, không phải hỏi nhiều).
 | T4 | 136 | 113 / 98 | 0,2 M | chỉ các dạng hỏi có thật trong train (tiền 12, giờ 43, danh bạ 81 nguồn) → thấp xa 1.500 dự kiến |
 | T5 | 395 | 395 / 293 | 0,7 M | |
 | T6 | 2.051 | 2.051 / 2.051 | 2,6 M (1.277/mẫu) | số viết như model nghe viết (chữ số trước "triệu/phút/độ", số đếm bằng chữ) |
-| T7 | 2 / 155 lô | 33 / 40 câu đạt | ~6 M dự kiến | đang chờ bạn chạy hết |
+| T7 | 155 lô, 3.090 câu | 2.962 / 2.225 | 6,1 M (2.047/mẫu) | 2.964 câu Gemini đạt (95,9 %); mỗi câu = 1 hội thoại |
 
-- Tổng đã qua gate: **≈ 19,8 M token** mới; cộng T7 (~6 M) và T1 (~2,5 M) ≈ **28 M**, dưới mức ~34 M của quota. Mỗi hội
+- Tổng đã qua gate: **≈ 25,9 M token** mới (T2a–T7); cộng T1 (~2,5 M) ≈ **28,4 M**, dưới mức ~34 M của quota. Mỗi hội
   thoại ~2.050 token (không phải 2.400 như ước lượng cũ), nên không cần cắt T2a.
+- **T7 xong (12/11 tối).** Bạn đã chạy hết 155 lô qua agy/Gemini, không dính quota. `collect` giữ 2.964/3.090 biến thể
+  (loại: mất số 77, thêm số 37, giống câu gốc 19, mất mỏ neo 9, tên app/tool 2, độ dài 2). `make_t7.py` biến mỗi câu
+  thành một hội thoại: model nghe bản nhiễu của câu diễn đạt lại (số viết như model nghe viết), restate về câu sạch,
+  đáp án giữ nguyên. Đây là thứ train thật không có: cùng một ý nói nhiều kiểu, ba giọng Bắc/Trung/Nam.
+- **Lưu ý G4 của T7:** câu Gemini viết lại gần như luôn có tiểu từ lịch sự (≈ 99 % so với 79 % của train). Không sửa
+  được chữ của model ngoài (chỉ bỏ nguyên biến thể, mà gần như câu nào cũng vậy), và tiểu từ không đổi đáp án, nên
+  gate **báo** tỉ lệ này cho T7 chứ không chặn; `in_vocab` và tỉ lệ chữ số theo đơn vị vẫn chặn cứng cho mọi file.
+  T3 thì bỏ hẳn câu diễn đạt lại (T3 chọn tool, cần bản đọc thật, không cần thêm cách nói) để giữ G4 sạch.
 - Ngưỡng gate đã chỉnh sau khi đo (ghi rõ để không ai hiểu nhầm là nới tay):
   - G4 so với **bản đọc avg5** (thứ model nghe khi thi), không so với câu gốc. Mẫu lấy từ mẫu thật thì so với chính các
     nguồn đó, vì T4/T5 chọn những câu lịch sự hơn trung bình. Chữ số được so theo từng đơn vị và chỉ chấm khi có ≥ 30 cụm.
