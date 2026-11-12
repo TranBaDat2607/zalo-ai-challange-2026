@@ -3772,3 +3772,45 @@ cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 
 (387/386/386 samples, `--lookup 10`) done ~20:30-21:30 GMT+7. Background watchers wait and collect JSON/logs to
 `outputs/cv1-aux`, `outputs/cv2-aux`, `outputs/cv3-aux-b`; then the four-fold aux baseline (fold 0 = 0012
 `outputs/notes-aux/aux_eval`) by `scripts/compare_cv.py`. The Saturday push job stays stopped (user, 12 Nov).
+
+## Step 4 of improve_plan.md: time/number drills as a second side task, fold-0 screen (12 Nov 2026, 13:20 GMT+7)
+
+- **Design:** generated drills (`src/lifemate/drills.py`): a context time, a spoken fragment (sometimes with data as a
+  tool returned it) and the value gold writes for one or two arguments, computed by code only (no model-written text).
+  Families: clock times on a day (today, mai, mốt, weekdays, thứ X tuần sau, dates "hôm mười bảy" / "ngày hai mốt
+  tháng mười"), daily device rules (HH:MM), "X phút nữa", spans (between two clock times, until now, stated durations;
+  `minutes`, `delay_minutes`, `hours`, calendar `start`/`end`), offsets from read events (move, before, gap, length,
+  delay), dates, money (words, digits, bare hundreds = thousands, foreign currency keeps its unit), percent, degrees,
+  seats, quantities, savings terms, arithmetic on a read threshold. Frames are everyday ones; none names one of the six
+  apps held out of fold 0, and `steps` / `valid_until` (held-out apps only) are not drilled. Caveat: `minutes` is a
+  parameter of two held-out apps (fitness, learning); it is drilled in neutral frames, so the held-out half may
+  overstate what unseen apps gain; the four-fold test is the judge of a KEEP.
+- **Training format** (`prompts.encode_drill_pack`): a pack of 5 drills sharing one context time = one side example;
+  system turn = the main SYSTEM text + the same "Bối cảnh" lines (time, weekday, next two weeks), no tools; each drill
+  a user turn ("Dữ liệu: {json}" if any, the fragment, `[Bài tập: chỉ ghi giá trị của <params>]`) and an assistant turn
+  (empty think block + compact JSON); loss on the answers only. Test prompts never carry the tag. `train --drills
+  drills_fold0.jsonl`: 600 packs (3,000 drills), mean 808 tokens (Qwen tokenizer), ~16 % of the main tokens of one
+  epoch, each pack used once per run.
+- **Data gate (strictest step; on a failure the data is improved, never dropped)** `scripts/drills/drill_gate.py`,
+  measured on the fold-0 pool (1,159 training rows outside the 386) with `outputs/readings/avg5_train.json`:
+  D1 every phrase reads back (verify) and the readers agree with train gold on real pool phrases (clock >= 95 % gold
+  text / >= 90 % readings, money the same, >= 20 cases); D2 >= 95 % of the in-scope gold argument signatures (kind,
+  day offset, part of day / magnitude) seen >= 2 times have >= 3 drills; D3 every clock / day / money form seen >= 2
+  times in pool readings has a drill share >= 0.5 x its pool share; D4 >= 97 % of drill words are pool words, no app
+  or tool name; D5 politeness markers within 5 points of the pool, digits before each unit within 10 points; D6 context
+  hours total variation <= 0.1; D7 no 8-word sequence shared with a holdout text (holdout used only to reject); D8 each
+  convention agrees with >= 90 % of the pool's gold cases (fewer than 4 cases: none against it).
+- **Gate iterations:** first build FAIL on D1 (extractor), D2 (80.5 %: far dates, nightly HH:MM rules, quantities,
+  foreign amounts, savings terms missing), D3 (day+month), D5 (nha/giùm/với/giúp shares, digit shares from an old
+  estimate), D7 (7 drills), D8 (detector noise: "hai mốt" read as mốt, "đô" amounts). Fixes: new forms and families,
+  measured digit shares (giờ .20, phút .53 in the pool; table now .20/.68 to reach it with clock minutes), regional
+  helper words, 22 h said "tối", holdout 8-gram rejection, stable event ids. Final build **PASS** on all eight
+  (`src/lifemate/drills_fold0_gate.json`): D1 clock 64/65 gold, 63/64 readings, money 28/29, 26/27 (the misses are a
+  self-correction "năm giờ, à không, năm rưỡi" and a conditional "hai triệu rưỡi, hổng thì hai triệu"); D2 41/41;
+  D4 99.86 %; D6 0.078; D7 0; D8 thứ X 7/7, thứ X tuần sau 2/2, mai 81/84, mốt 1/1, bare hundreds 4/4.
+- **Run:** `scripts/plans/drills_fold0.json` = 0012's recipe (`notes_aux_folds.json`) + `--drills drills_fold0.jsonl`,
+  `--max-hours` 10.0 -> 10.7 (0012's slower copy trained 591 min; the drills add ~6 % tokens), scoring identical to 0012
+  (386 ids, no lookup, budget 60 s, --denoise). acc7 (datne11) second slot, `--hours 12 --deadline-hours 11.6`.
+- **Rule (fixed before the run; `scripts/review/drills_check.py`):** KEEP if (number/date first errors 16 -> <= 10 OR
+  `minutes` right 18/29 -> >= 22) AND mean >= 0012 - 0.5 AND neither half more than 1.0 below AND repairs <= 7 + 2 AND
+  asks <= 44 + 10. Otherwise DROP, no second try. A KEEP goes on to the four-fold test (per-fold drills).
