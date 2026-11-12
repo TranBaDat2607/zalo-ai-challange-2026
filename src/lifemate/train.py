@@ -184,7 +184,7 @@ def load_extras(spec: str, holdout: set) -> tuple:
     kinds = {}
     for r in rows:
         kinds[r.get("kind")] = kinds.get(r.get("kind"), 0) + 1
-    bad = set(kinds) - {"conv", "drill"}
+    bad = set(kinds) - {"conv", "drill", "tools"}
     if bad:
         raise SystemExit(f"unknown extra kinds {sorted(bad)}")
     leaked = sorted({r["source"] for r in rows if r.get("source") in holdout})
@@ -218,6 +218,8 @@ def train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, t
         if row["kind"] == "conv":
             ids, labels = encode_conversation(row["item"], row["texts"], extra_catalog, tok, args.denoise, args.max_seq_len,
                                               args.tool_drop, r, history_ok, None, None)
+        elif row["kind"] == "tools":
+            ids, labels = prompts.encode_tool_pack(row["pack"], extra_catalog, tok)
         else:
             ids, labels = prompts.encode_drill_pack(row["pack"], tok)
         if len(ids) > args.max_seq_len:
@@ -389,7 +391,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--init-adapter", default="", help="plan 3: start from this LoRA adapter (a folder or auto:NAME) "
                     "instead of a fresh one; same rank and target modules")
     ap.add_argument("--extra", default="", help="plan 3 stream mode: new-data JSONL files, comma-separated (paths or "
-                    "auto:FILENAME). Rows {kind: conv, item, texts} or {kind: drill, pack}, each trained exactly once, "
+                    "auto:FILENAME). Rows {kind: conv, item, texts}, {kind: drill, pack} or {kind: tools, pack}, each trained once, "
                     "shuffled with replayed training conversations (lifemate.stream); --epochs is then ignored")
     ap.add_argument("--replay-share", type=float, default=0.2, help="stream mode: share of the items that replay training data")
     ap.add_argument("--replay-side", type=float, default=0.15, help="stream mode: share of the replay taken from side examples "

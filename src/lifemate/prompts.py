@@ -371,3 +371,19 @@ def encode_drill_pack(pack: dict, tok) -> tuple:
         labels += [-100] * len(prompt) + target
     return ids, labels
 
+
+# Tool-choice drills (improvment_plan3.md T3): one installed-apps context as a real prompt shows it, then several
+# requests, each answered with the name of the first tool to call ("none" when no installed app can serve it).
+TOOL_TAG = "\n[Bài tập: chỉ ghi tên tool đầu tiên cần gọi]"
+
+
+def encode_tool_pack(pack: dict, catalog: dict, tok) -> tuple:
+    """(ids, labels) of one tool-choice pack: loss on each answer and its end of turn only."""
+    ids = list(tok(turn("system", system_text({"context": pack["context"]}, catalog))))
+    labels = [-100] * len(ids)
+    for d in pack["drills"]:
+        prompt = list(tok(turn("user", d["text"] + TOOL_TAG) + GEN_PREFIX))
+        target = list(tok(dumps({"tool": d["tool"]}) + END))
+        ids += prompt + target
+        labels += [-100] * len(prompt) + target
+    return ids, labels
