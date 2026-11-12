@@ -3923,3 +3923,17 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   T7 and keeps in_vocab + per-unit number mix hard. T3 now excludes paraphrases (tool choice needs real hearings), back
   to a clean G4. All plan-3 files pass: T2a 4,580, T2b 2,942, T3 499, T4 113, T5 395, T6 2,051, T7 2,962 (full);
   ≈ 25.9 M new tokens, ≈ 28.4 M with T1.
+
+### Phase 0 done: four-fold aux baseline (12 Nov 20:55 GMT+7)
+- Collected `datne11/lifemate-cv1-aux`, `vhiminh/lifemate-cv2-aux`, `chngque/lifemate-cv3-aux-b`: COMPLETE, every train
+  and infer exit 0 (train 497-546 min per copy, scoring 18-20 min), all 387/386/386 samples scored.
+- `scripts/compare_cv.py` over folds 0-3 (fold 0 = 0012 `outputs/notes-aux/aux_eval`), 1,545 samples:
+
+| | all | unseen apps (n=633) | random (n=912) | fold 0 | fold 1 | fold 2 | fold 3 |
+|---|---|---|---|---|---|---|---|
+| aux recipe | **69.35** | 57.62 | 77.49 | 71.57 | 70.26 | 68.42 | 67.14 |
+
+- Fold 0 (the 386 holdout used so far) is the easiest of the four: the old 71.57 overstated the recipe by ~2.2 points.
+  The four-fold mean is the reference for every later validation comparison (ledger `cv4-aux-baseline`).
+- Drills screens still RUNNING at 20:55: `drills-fold0` step ~1,020/1,271 (ETA ~23:00-23:30 incl. scoring),
+  `drills-cv1` ~600/1,137 and `drills-cv2` ~600/1,136 (ETA ~01:00-01:30 13 Nov). Judged against folds 0-2 of this table.
