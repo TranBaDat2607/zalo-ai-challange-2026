@@ -3814,3 +3814,7 @@ cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 
 - **Rule (fixed before the run; `scripts/review/drills_check.py`):** KEEP if (number/date first errors 16 -> <= 10 OR
   `minutes` right 18/29 -> >= 22) AND mean >= 0012 - 0.5 AND neither half more than 1.0 below AND repairs <= 7 + 2 AND
   asks <= 44 + 10. Otherwise DROP, no second try. A KEEP goes on to the four-fold test (per-fold drills).
+- **Pushed** `datne11/lifemate-drills-fold0` v2 at 13:09 GMT+7 (v1 at 13:07 stopped within a minute: push options
+  were placed after the kernel name). RUNNING; both copies encode the same 1,716 main conversations and 1,052 notes as
+  0012, plus 600 drill packs (15.6 % of the main tokens per epoch); 1,271 steps (0012: 1,121). Expected end ~00:00
+  13 Nov (training ~10.4 h + scoring ~0.6 h).
