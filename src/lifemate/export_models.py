@@ -65,6 +65,7 @@ def main(argv=None) -> None:
     ap.add_argument("--llm-weights", default=None,
                     help="one weight per --llm-adapter, comma-separated (fractions allowed, negative too): the weighted sum "
                          "of the deltas instead of their mean")
+    ap.add_argument("--llm-edit", default=None, help="weight-space edit program of the LLM change (lifemate.wsp, JSON)")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
     ap.add_argument("--asr-adapter", default=None,
                     help="an adapter, or two comma-separated for two readings (saved as asr and asr2, in this order); "
@@ -80,7 +81,11 @@ def main(argv=None) -> None:
 
     adapters = [find_adapter(s) for s in args.llm_adapter.split(",")]
     weights = parse_weights(args.llm_weights, len(adapters)) if args.llm_weights else None
-    if len(adapters) == 1 and weights is None:
+    if args.llm_edit and args.llm_edit.strip().lower() != "none":
+        from .wsp import load_edited
+        tokenizer, llm = models.load_llm(args.llm)
+        llm = load_edited(llm, adapters, weights, args.llm_edit)
+    elif len(adapters) == 1 and weights is None:
         tokenizer, llm = models.load_llm(args.llm, adapters[0])
     else:
         tokenizer, llm = models.load_llm(args.llm)
