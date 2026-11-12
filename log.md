@@ -4005,3 +4005,19 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
 - **Decision:** the drills never gain on any fold and lose 1.3 on average, so **T1 (number drills) is not in plan 3**
   (plan's DROP branch had kept 1,000 packs; three folds now say no). Same lesson for T3's pack format: keep it small
   (2.3 % of tokens).
+
+### 13 Nov 02:10 GMT+7: review loop complete (agy account 3); final plan-3 data
+
+- **Review loop done** (`agy_review.py`, accounts 2-3): all 4,766 Gemini rewordings (T7 2,964, T8 1,802) judged:
+  304 "different" (6.4 %); Gemini rewrote them with the reason, 274 rewrites passed round 2 (17 still different,
+  dropped). 4,694 (id, style) variants usable. Spot check of round-2 rewrites: meaning kept.
+- **T9:** 37 conversations kept (19 batches written, 12 judged) before account 3's quota (02:02); yield ~60 %.
+- **Gate:** every file passes G1-G7 (full and fold 0).
+- **Final mix** (`outputs/p3/final/`, `make_mix.py`, cap 4 same-answer copies): full 9,814 rows, **18.39 M Qwen tokens**
+  (`scripts/p3/encode_check.py`: every row encodes, 31 rows > 3,700 tokens are skipped by train), 4,770 distinct
+  answers, ask 12.9 % / none 8.3 %; fold 0: 7,874 rows, 14.5 M tokens.
+  | type | T2a | T2b | T3 | T4 | T5 | T6 | T7 | T8 | T9 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | rows (full) | 1,078 | 2,076 | 487 | 113 | 288 | 2,051 | 2,948 | 736 | 37 |
+- **Size vs the 2-day window:** 18.4 M + 20 % replay ≈ 23 M tokens per model. One T4 trains ~0.9 M tokens/h, so one
+  model per GPU (plan section 8's 16-model form) runs ~25 h; a 2-GPU DDP model would finish in ~14 h.

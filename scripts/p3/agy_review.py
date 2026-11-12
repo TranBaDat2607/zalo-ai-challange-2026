@@ -202,7 +202,9 @@ def loop(args) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     src = sources()
     for rnd in range(1, args.rounds + 1):
-        flagged = review_round(args, src, rnd)
+        review_round(args, src, rnd)
+        # every variant flagged in this round, also those judged before a quota stop
+        flagged = [v for v in latest_verdicts().values() if not v["same"] and v.get("round") == rnd]
         if not flagged or rnd == args.rounds:
             break
         if not rewrite_round(args, flagged, rnd):
