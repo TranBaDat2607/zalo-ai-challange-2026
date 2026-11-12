@@ -1,0 +1,52 @@
+"""T2a of improvment_plan3.md: every train sample again with each single out-of-fold reading (real hearing errors).
+
+    python scripts/p3/make_t2a.py            # writes outputs/p3/t2a_full.jsonl and outputs/p3/t2a_fold0.jsonl
+
+The current recipe trains on the averaged reading (avg5_train.json). The five single readings it was averaged from
+(medium, medium10, b, s2027, s2028; all out-of-fold) each heard the clips a little differently. A variant is kept only
+when its texts differ from the averaged reading and from the variants already kept for that sample. The gold calls stay
+as they are. The fold-0 file leaves out the 386 validation samples (train --extra refuses them anyway).
+Rows: {kind: conv, type: T2a, source, reading, item, texts} for train --extra. Outputs are gitignored (competition data).
+"""
+import json
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "src"))
+from lifemate import data, prompts  # noqa: E402
+
+READINGS = REPO / "outputs" / "readings"
+SINGLES = ["medium", "medium10", "b", "s2027", "s2028"]
+OUT = REPO / "outputs" / "p3"
+
+
+def main() -> None:
+    rows = data.load_split("train", data.find_root("train"))
+    avg = json.loads((READINGS / "avg5_train.json").read_text(encoding="utf-8"))
+    singles = {n: json.loads((READINGS / f"{n}_train.json").read_text(encoding="utf-8")) for n in SINGLES}
+    hold = data.id_set("splits")
+    out, same = [], 0
+    for r in rows:
+        clips = list(prompts.gold_transcripts(r))
+        seen = {tuple(avg[a] for a in clips)}
+        for n in SINGLES:
+            texts = {a: singles[n][a] for a in clips}
+            key = tuple(texts.values())
+            if key in seen:
+                same += 1
+                continue
+            seen.add(key)
+            out.append({"kind": "conv", "type": "T2a", "source": r["id"], "reading": n, "item": r, "texts": texts})
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, keep in (("full", out), ("fold0", [x for x in out if x["source"] not in hold])):
+        with open(OUT / f"t2a_{name}.jsonl", "w", encoding="utf-8") as f:
+            for x in keep:
+                f.write(json.dumps(x, ensure_ascii=False) + "\n")
+        print(f"t2a_{name}: {len(keep)} rows")
+    print(json.dumps({"samples": len(rows), "variants": len(out), "dropped_same_text": same,
+                      "per_reading": {n: sum(x["reading"] == n for x in out) for n in SINGLES}}))
+
+
+if __name__ == "__main__":
+    main()
