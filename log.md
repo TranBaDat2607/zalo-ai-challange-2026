@@ -3937,3 +3937,14 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   The four-fold mean is the reference for every later validation comparison (ledger `cv4-aux-baseline`).
 - Drills screens still RUNNING at 20:55: `drills-fold0` step ~1,020/1,271 (ETA ~23:00-23:30 incl. scoring),
   `drills-cv1` ~600/1,137 and `drills-cv2` ~600/1,136 (ETA ~01:00-01:30 13 Nov). Judged against folds 0-2 of this table.
+
+### 13 Nov 00:10 GMT+7: step 4 drills screen (fold 0) result: DROP
+
+- `datne11/lifemate-drills-fold0` COMPLETE, collected to `outputs/drills-fold0/`; `scripts/review/drills_check.py`
+  against 0012 (same 386 ids): mean 69.65 vs 71.57 (-1.92, 95% -5.11..+1.24); random half 73.39 vs 76.97 (-3.58,
+  -7.15..-0.09); held-out apps 65.53 vs 65.63 (-0.10). Target moved: `minutes` right 18/29 -> 23/29 (number/date first
+  errors 16 -> 16: 6 fixed, 6 new); asks 44 = 44; repairs 4 vs 7. Bucket A -5.45, B -2.67, C -0.43.
+- Checks: target yes, mean >= 0012 - 0.5 **no**, random half >= -1.0 **no**, held half yes, repairs yes, asks yes.
+  **DROP** by the pre-set rule (no second try). The drills teach the minutes but cost the random half.
+- `drills-cv1` (acc8) and `drills-cv2` (acc9) keep running (ETA ~01:30): they cost no quota planned elsewhere and
+  show whether the fold-0 loss holds on other folds (four-fold baseline 69.35: folds 1/2 at 70.26/68.42).
