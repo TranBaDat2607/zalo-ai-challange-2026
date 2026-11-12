@@ -38,6 +38,14 @@ NUM_WORDS = {"không", "một", "mốt", "hai", "ba", "bốn", "tư", "năm", "l
 TIME_WORDS = ["hôm nay", "mai", "ngày kia", "tuần sau", "tuần này", "tháng sau", "tháng này", "cuối tuần", "thứ hai",
               "thứ ba", "thứ tư", "thứ năm", "thứ sáu", "thứ bảy", "chủ nhật", "sáng", "trưa", "chiều", "tối", "đêm",
               "bây giờ", "hôm qua", "kém", "rưỡi"]
+# Words that pick the tool or the channel: a variant that swaps "chuyển ví" for "gửi tiền" changes the right answer.
+TOOL_WORDS = ["ví", "ngân hàng", "tài khoản", "tiết kiệm", "thẻ", "sms", "zalo", "mail", "email", "tin nhắn", "nhắn", "gọi",
+              "báo thức", "nhắc", "lịch", "ghi chú", "hóa đơn", "nạp", "chuyển", "hủy", "xe", "kênh", "đèn", "quạt",
+              "điều hòa", "máy lạnh", "máy sưởi", "cửa", "đơn", "vé", "podcast", "nhạc", "tivi", "công việc", "danh sách"]
+UNIT_WORDS = {"nghìn", "ngàn", "triệu", "tỷ", "tỉ", "giờ", "phút", "tiếng", "độ", "phần", "trăm", "người", "chỗ", "ngày",
+              "tuần", "tháng", "năm", "lần", "cái", "chiếc", "kg", "km", "bước", "đồng", "k", "rưỡi", "kém"}
+TONE_PLACE = {"oà": "òa", "oá": "óa", "oả": "ỏa", "oã": "õa", "oạ": "ọa", "oè": "òe", "oé": "óe", "oẻ": "ỏe", "oẽ": "õe",
+              "oẹ": "ọe", "uỳ": "ùy", "uý": "úy", "uỷ": "ủy", "uỹ": "ũy", "uỵ": "ụy"}
 FILLERS = {"ơi", "à", "ờ", "này", "nếu", "trợ", "em", "anh", "chị", "bạn", "nhờ", "cho", "giúp", "mình", "tôi", "hãy",
            "thôi", "ừ", "ừm", "vâng", "dạ", "khoan", "mà", "còn", "rồi", "với", "và", "lúc", "nhắc", "đặt", "gọi"}
 INSTRUCTIONS = """Bạn viết lại các câu ra lệnh bằng giọng nói gửi trợ lý ảo trên điện thoại (tiếng Việt).
@@ -45,7 +53,9 @@ Với MỖI câu trong danh sách, viết đúng 2 cách nói khác, mỗi cách
 
 Bắt buộc:
 - Giữ nguyên ý định và mọi chi tiết: ai, việc gì, bao nhiêu, khi nào, ở đâu, điều kiện "nếu... thì...", thứ tự các việc.
-- Mỗi cụm trong "giữ nguyên" phải xuất hiện y hệt (cùng chữ, cùng cách viết số) trong câu mới.
+- Mỗi cụm trong "giữ nguyên" phải xuất hiện y hệt (cùng chữ, cùng cách viết số) trong câu mới. Trong đó có các từ
+  chỉ cách làm (ví, ngân hàng, SMS, Zalo, gọi, nhắn, báo thức, nhắc...): không thay bằng từ chung chung ("gửi tiền",
+  "báo cho") hay từ khác nghĩa.
 - Không thêm số, tên, giờ, ngày hay việc mới. Không bỏ việc nào.
 - Không nhắc tên ứng dụng hay tên chức năng (không "app", "ví ABC", "calendar"...).
 - Nói tự nhiên như người thật nói với điện thoại: có thể đổi trật tự, đổi từ đệm, thêm/bớt "ơi", "nhé", "giùm"... vừa phải.
@@ -63,7 +73,10 @@ SCHEMA = {"type": "object", "required": ["items"], "properties": {"items": {
 
 
 def norm(s: str) -> str:
-    return re.sub(r"\s+", " ", s.lower().replace("ngàn", "nghìn")).strip()
+    s = s.lower().replace("ngàn", "nghìn")
+    for old, new in TONE_PLACE.items():  # "huỷ" and "hủy" are one word
+        s = s.replace(old, new)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def words(s: str) -> list:
@@ -71,7 +84,22 @@ def words(s: str) -> list:
 
 
 def number_tokens(s: str) -> list:
-    return sorted(w for w in (x.lower().replace("ngàn", "nghìn") for x in words(s)) if w.isdigit() or w in NUM_WORDS)
+    """Digits, and number words inside a number: a run of two or more, or one before a unit ("hai tiếng"). A lone
+    "không" (not) or "ba" (dad) is no number."""
+    ws = [x.lower().replace("ngàn", "nghìn") for x in words(s)]
+    out = [w for w in ws if w.isdigit()]
+    i = 0
+    while i < len(ws):
+        if ws[i] in NUM_WORDS and not ws[i].isdigit():
+            j = i
+            while j < len(ws) and ws[j] in NUM_WORDS:
+                j += 1
+            if j - i >= 2 or (j < len(ws) and ws[j] in UNIT_WORDS):
+                out += ws[i:j]
+            i = j
+        else:
+            i += 1
+    return sorted(out)
 
 
 def anchors(row: dict) -> list:
@@ -84,7 +112,7 @@ def anchors(row: dict) -> list:
                 keep.append(v)
     for m in re.finditer(r"\d+(?:[.,:h]\d+)*(?:\s*(?:giờ|phút|nghìn|ngàn|triệu|k|%|tiếng|ngày|người|chỗ))?", text):
         keep.append(m.group(0))
-    for t in TIME_WORDS:
+    for t in TIME_WORDS + TOOL_WORDS:
         if re.search(rf"(?<![\wÀ-ỹ]){t}(?![\wÀ-ỹ])", low):
             keep.append(t)
     for sent in re.split(r"[.!?;,]\s*", text):
