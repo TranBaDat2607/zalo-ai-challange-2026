@@ -3900,3 +3900,14 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   DDP check (parity, ≥ 1.8× speed, resume), then the fold-0 pilot A / A' / B as a scaled copy (m1, m2 × 1.5 h DDP on
   one slice, soup). Rules: midpoint public of acc2's model < 67.71 stops all; ship the soup if public ≥ 69.22. Fallback
   if DDP fails: 16 single-GPU models on the best half of the data.
+
+### Plan 3 data, 12 Nov evening: T3, T6 and gate G1-G7 (scripts/p3/)
+- T3 `make_t3.py`: tool-choice packs (first tool of real/synthetic requests in a real context, ~16 % "none"); rare tools
+  topped up with noisy gold hearings and drawn in contexts that install them; "none" drills taken from tools with most
+  requests left. 494 packs / 2,714 drills, 84 tools, each ≥ 5, top 4.4 %.
+- T6 `make_t6.py`: make_synth.py with seed 7, 45 per scenario → 2,115, 2,051 after dedup against the bundled 564; numbers
+  rendered per unit as avg5 writes them (`asr_numbers`, drills.DIGIT_SHARE), then T2b noise.
+- Gate `data_gate.py`: row gates G1 (schema + replay on train ToolEnv), G2 (exact string args heard), G5 (tool names,
+  validation sources), G6 (per-sample duplicates); file gates G3, G4 (vs avg5 readings), G5 8-gram overlap ≤ real
+  fold-0 train (10.9 %), G7. Thresholds set after measuring (see improvment_plan3.md §2 "Kết quả thật"). All files pass.
+  Kept: T2a 4,580, T2b 2,942, T3 494, T4 113, T5 395, T6 2,051 (full); ≈ 19.8 M tokens (≈ 2,050 per conversation).

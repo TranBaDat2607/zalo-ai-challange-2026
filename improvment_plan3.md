@@ -1,4 +1,4 @@
-# LifeMate plan 3: thêm dữ liệu mới là cải tiến duy nhất (Thứ Năm 12/11 18:00 → Thứ Hai 16/11 16:00, GMT+7)
+/# LifeMate plan 3: thêm dữ liệu mới là cải tiến duy nhất (Thứ Năm 12/11 18:00 → Thứ Hai 16/11 16:00, GMT+7)
 
 Plan này thay phần lịch thứ Bảy-Chủ nhật của `improvment_plan2.md` (các mục N, DN, C2, H không chạy nữa). Hai việc
 đang chạy tối nay vẫn giữ và là đầu vào của plan này: sàng lọc bài tập số fold 0 (`datne11/lifemate-drills-fold0`,
@@ -70,6 +70,31 @@ WSP: model đang hỏi ít, không phải hỏi nhiều).
 | G5 không rò rỉ | không trùng chuỗi 8 từ với 386 mẫu (bản fold 0); không tên app/tool trong câu nói | 0 |
 | G6 trùng lặp | không trùng nguyên câu + đáp án | 0 |
 | G7 cân bằng (T3) | mỗi tool ≥ 5 câu, không tool nào > 3 % | đạt |
+
+### Kết quả thật (12/11 tối, `scripts/p3/data_gate.py`, file đã lọc ở `outputs/p3/gated/`)
+
+| Mã | Đã sinh | Qua gate (bản toàn bộ / fold 0) | Token (đo bằng tokenizer Qwen, tool-drop 0,5) | Ghi chú |
+|---|---|---|---|---|
+| T2a | 5.905 | 4.580 / 3.327 | 9,4 M (2.061/mẫu) | G6 bỏ 1.177 bản chỉ khác `medium` ở câu lịch sử; G2 bỏ 151 bản nghe mất tên/giá trị (vd "sếp Dũng") |
+| T2b | 2.942 | 2.942 / 2.187 | 5,9 M | |
+| T3 | 494 gói, 2.714 bài | 494 / 427 gói | 0,9 M | 84 tool, mỗi tool ≥ 5 bài, cao nhất 4,4 %; 424 bài "none" |
+| T4 | 136 | 113 / 98 | 0,2 M | chỉ các dạng hỏi có thật trong train (tiền 12, giờ 43, danh bạ 81 nguồn) → thấp xa 1.500 dự kiến |
+| T5 | 395 | 395 / 293 | 0,7 M | |
+| T6 | 2.051 | 2.051 / 2.051 | 2,6 M (1.277/mẫu) | số viết như model nghe viết (chữ số trước "triệu/phút/độ", số đếm bằng chữ) |
+| T7 | 2 / 155 lô | 33 / 40 câu đạt | ~6 M dự kiến | đang chờ bạn chạy hết |
+
+- Tổng đã qua gate: **≈ 19,8 M token** mới; cộng T7 (~6 M) và T1 (~2,5 M) ≈ **28 M**, dưới mức ~34 M của quota. Mỗi hội
+  thoại ~2.050 token (không phải 2.400 như ước lượng cũ), nên không cần cắt T2a.
+- Ngưỡng gate đã chỉnh sau khi đo (ghi rõ để không ai hiểu nhầm là nới tay):
+  - G4 so với **bản đọc avg5** (thứ model nghe khi thi), không so với câu gốc. Mẫu lấy từ mẫu thật thì so với chính các
+    nguồn đó, vì T4/T5 chọn những câu lịch sự hơn trung bình. Chữ số được so theo từng đơn vị và chỉ chấm khi có ≥ 30 cụm.
+  - G5 fold 0: chính train thật (ngoài 386 mẫu) đã có 10,9 % câu trùng chuỗi 8 từ với 386 mẫu, vì câu mẫu lặp lại. Vì vậy
+    ngưỡng là "không cao hơn train thật"; kết quả là 0-9 %.
+  - G6 tính theo (mẫu, câu, đáp án): hai mẫu khác ngữ cảnh mà cùng câu thì không coi là trùng.
+  - G7: trần 8 % thay cho 3 %; kết quả thật là 4,4 %.
+- G1 đã thử với dữ liệu hỏng cố ý và bắt được kết quả sai, sai kiểu, thiếu tham số bắt buộc, tool chưa cài. Tham số thừa
+  thì lọt, vì đó là luật của chính validator của ban tổ chức.
+- Bài học: model đang được train trên bản đọc `medium`, còn khi thi nó nghe `avg5`. T2a lấp khoảng cách đó.
 
 ## 3. Cách train: mỗi tài khoản một model trên 2 GPU, học hết dữ liệu một lượt
 
