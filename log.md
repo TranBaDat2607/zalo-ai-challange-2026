@@ -3990,3 +3990,18 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   reviewed.
 - Rebuilt T7 (2,834 → gate 2,832) and T8 (900), regated (all pass), remixed: full 9,774 rows ≈ 16.25 M tokens,
   4,753 distinct answers, ask 12.9 % / none 8.3 %.
+
+### 13 Nov 02:00 GMT+7: drills folds 1-2 done → drills hurt on average; T1 left out of plan 3
+
+- `vhiminh/lifemate-drills-cv1`, `chngque/lifemate-drills-cv2` COMPLETE, collected to `outputs/drills-cv{1,2}/`; each
+  against its own fold baseline (`outputs/cv{1,2}-aux/aux_eval`, same recipe without drills), paired bootstrap:
+  | fold | baseline | + drills | gain (95 %) |
+  |---|---|---|---|
+  | 0 | 71.57 | 69.65 | -1.92 (-5.11..+1.24) |
+  | 1 | 70.26 | 68.16 | -2.10 (-5.02..+0.79) |
+  | 2 | 68.42 | 68.43 | +0.01 (-2.95..+2.96) |
+  | mean | 70.08 | 68.75 | **-1.34** |
+  Fold 1: unseen apps (bucket C) -4.94, repairs 12 vs 5; fold 2 flat. Number/date first errors 9 → 8 and 8 → 5 (small).
+- **Decision:** the drills never gain on any fold and lose 1.3 on average, so **T1 (number drills) is not in plan 3**
+  (plan's DROP branch had kept 1,000 packs; three folds now say no). Same lesson for T3's pack format: keep it small
+  (2.3 % of tokens).
