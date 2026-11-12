@@ -180,6 +180,9 @@ def main(argv=None) -> dict:
                                                       "plan-only side example (prompts.PLAN_TAG; loss on the note only), "
                                                       "used once per run; the main conversations stay as without it and "
                                                       "test prompts never carry the tag. Same values as --notes")
+    ap.add_argument("--drills", default=None, help="time/number drills (improve_plan.md step 4): a JSONL of packs from "
+                                                   "scripts/drills/make_drills.py, a path or a file name in the package; "
+                                                   "each pack is one side example used once per run (prompts.encode_drill_pack)")
     ap.add_argument("--pairs", default=None, help="preference pairs (probe_pairs.py; a path or auto:NAME): each adds a "
                                                   "contrast at the first token where the gold step and the wrong step part, "
                                                   "inside its own training conversation (contrast.py)")
@@ -328,6 +331,18 @@ def main(argv=None) -> dict:
         side_sizes = [e[0].shape[1] for e in encoded[n_main:]]
         print(f"plan side examples: {len(side_sizes)} of {len(aux_notes)} notes, mean {sum(side_sizes) / max(1, len(side_sizes)):.0f} "
               f"tokens, {sum(side_sizes) / max(1, sum(sizes)) * 100:.1f} % of the main tokens per epoch, each used once", flush=True)
+    if args.drills:
+        path = Path(args.drills) if Path(args.drills).exists() else Path(__file__).parent / args.drills
+        packs = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        before = len(encoded)
+        for pack in packs:
+            ids, labels = prompts.encode_drill_pack(pack, tok)
+            if len(ids) <= args.max_seq_len:
+                encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+        drill_sizes = [e[0].shape[1] for e in encoded[before:]]
+        print(f"drill side examples: {len(drill_sizes)} packs of {len(packs)} from {path} "
+              f"({sum(len(p['drills']) for p in packs)} drills), mean {sum(drill_sizes) / max(1, len(drill_sizes)):.0f} tokens, "
+              f"{sum(drill_sizes) / max(1, sum(sizes)) * 100:.1f} % of the main tokens per epoch, each used once", flush=True)
     side = schedule.side_by_epoch(n_main, len(encoded) - n_main, args.epochs, args.seed + 13)
     per_epoch = n_main + (len(encoded) - n_main) / max(args.epochs, 1e-9)  # what one epoch of progress means, side examples spread
 
