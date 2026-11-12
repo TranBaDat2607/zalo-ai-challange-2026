@@ -56,6 +56,8 @@ def repairs(rows: dict) -> int:
 
 
 def gain(ids, a, b, rng):
+    if not ids:  # e.g. a cv fold has none of fold 0's random half
+        return {"n": 0, "drills": None, "0012": None, "gain": 0.0, "ci95": [0.0, 0.0]}
     diffs = [a[i]["score"] - b[i]["score"] for i in ids]
     low, high = interval(diffs, 20000, rng)
     return {"n": len(ids), "drills": round(100 * sum(a[i]["score"] for i in ids) / len(ids), 2),
