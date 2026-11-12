@@ -3765,3 +3765,10 @@ min), all 386 samples. `vote_check.py` (`outputs/vote-check/vote_eval/vote_check
   soup (15 turns), and with no majority the soup decides anyway. The 7.4 flip-prone points measured over 16 runs came
   from different recipes; voting could only use them with members trained differently, which needs those models
   first (steps 1 and 2), at 3-4x the time.
+
+**Phase 0 folds 1-3, progress (12 Nov 12:06 GMT+7, live logs).** All three train both copies on 2x T4, peak 12.9-13.0 GB:
+cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 (42.6 min); 0.51-0.55 min/step, so the
+`--max-hours 10` cap is not reached and every step trains. Expected: training ends ~20:00-20:30, scoring of each fold
+(387/386/386 samples, `--lookup 10`) done ~20:30-21:30 GMT+7. Background watchers wait and collect JSON/logs to
+`outputs/cv1-aux`, `outputs/cv2-aux`, `outputs/cv3-aux-b`; then the four-fold aux baseline (fold 0 = 0012
+`outputs/notes-aux/aux_eval`) by `scripts/compare_cv.py`. The Saturday push job stays stopped (user, 12 Nov).
