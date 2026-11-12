@@ -3948,3 +3948,33 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   **DROP** by the pre-set rule (no second try). The drills teach the minutes but cost the random half.
 - `drills-cv1` (acc8) and `drills-cv2` (acc9) keep running (ETA ~01:30): they cost no quota planned elsewhere and
   show whether the fold-0 loss holds on other folds (four-fold baseline 69.35: folds 1/2 at 70.26/68.42).
+
+### 13 Nov 01:10 GMT+7: plan 3 data fixed (copy cap, T8, T9 start, review loop); agy quota exhausted
+
+- **Finding (12 Nov 23:50, measured on `outputs/p3/gated/`):** 92 % of the new rows (T2a/T2b/T7/T4/T5) reuse a train
+  sample's situation, and T2a/T2b/T7 keep its exact gold calls: each train sample came back ~7 times (max 12) with the
+  same answer, after aux-full4's two epochs, which the 12 Nov loss scan reads as memorisation. "none" share 9.7 % vs 7.2 %
+  in train; T3 packs 14 % "none".
+- **Fixes (scripts/p3/):**
+  - `make_mix.py`: at most 4 same-answer copies per train sample (avg5 reading first, then Gemini rewordings, then T2b,
+    then other readings); T8 at most 6 per source; T5 trimmed so "no call" ≤ train + 1 point. Writes
+    `outputs/p3/final/<type>_<pool>.jsonl` + `mix_report.json`.
+  - `make_t3.py`: out-of-scope request in 35 % of packs (was 60 %) → 11 % "none" drills.
+  - **T8 (`make_t8.py`, new answers):** one value said in a real request changes: a named record (contact, device,
+    event, chat, beneficiary, book...) becomes another record of the same list and type, or a said integer gets another
+    value of the same roundness (degrees 16-30, percent in tens). The changed call chain is replayed on the sample's train
+    state; dropped when a write's outcome changes, a later argument copied a result value that changed (a converted
+    amount), the request has a condition/threshold word (number swaps), the record is stateful under a condition, or the
+    new record is named in the history. 901 swaps from 186 samples; Gemini reworded 520 of them (52/91 batches before the
+    quota), the rest keep the substituted text. Numbers are written as the source's own avg5 reading writes them.
+    Gate: G4 digits gap first 0.168 (fail: global digit shares on number-heavy sources) → 0.047 with per-source shares.
+  - **T9 (`make_t9.py`, new answers):** Gemini writes new requests + calls inside a real train state (apps' specs, app
+    data, three real examples of those apps); a blind second Gemini pass must give the same calls; replay must run, every
+    id must come from an earlier result, said day/clock must match the ISO times. Pilot 8 batches: 23/32 kept (72 %).
+  - `agy_review.py`: review loop (Gemini judges "same request?" for every T7/T8 rewording, flagged ones rewritten with the
+    reason, re-reviewed). Not run: quota.
+- **agy quota:** "Individual quota reached ... Resets in 162h" at 00:58 (after ~52 T8 batches + 9 T9 batches + pilot);
+  resets after the competition. T9 (1,545 batches) and the review loop wait for another Gemini route.
+- **Gate after fixes (`data_gate.py`, T8/T9 added; Gemini-text particle share reported for T7/T8/T9):** all files pass.
+- **Final mix (full):** 9,792 rows, ≈ 16.3 M tokens (chars/2.37), 4,748 distinct answers; copies per sample: 4 for 1,487
+  samples; ask 12.9 % / none 8.3 % (train 14.0 / 7.2). Fold 0: 7,855 rows, ≈ 12.5 M tokens.

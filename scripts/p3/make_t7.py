@@ -23,7 +23,16 @@ PARA = common.OUT / "t7" / "paraphrases.jsonl"
 
 
 def paraphrases() -> dict:
+    """{id: [(style, text)]}: after the review loop (agy_review.py), the variants Gemini judged to mean the same as
+    the request (a flagged one replaced by its reviewed rewrite); before it, every variant that passed collect."""
+    import agy_review
     out = defaultdict(list)
+    if True:  # agy_review.passed(): lexically checked, not judged different
+        for (rid, style), text in sorted(agy_review.passed().items()):
+            if not rid.startswith("train_") or "_t8_" in rid:
+                continue
+            out[rid].append((style, text))
+        return out
     for r in map(json.loads, PARA.read_text(encoding="utf-8").splitlines()):
         if r.get("ok"):
             out[r["id"]].append((r["style"], r["text"]))
