@@ -95,7 +95,7 @@ def build(rows: list, synth: list, contexts: list, readings: dict, noise, args, 
             ctx["installed_apps"].pop(app, None)
         installed = set(ctx["installed_apps"])
         drills = []
-        if rng.random() < 0.6:  # one out-of-scope request in most packs
+        if rng.random() < 0.35:  # one out-of-scope request in a third of the packs: ~7 % "none", as in train
             for tool in sorted(by_tool, key=lambda t: -len(by_tool[t])):  # from the tools with most requests left
                 q = next((q for q in by_tool[tool] if q[3] and not (group_of(next(iter(q[2] - {"contacts"}))) & installed)), None)
                 if q:

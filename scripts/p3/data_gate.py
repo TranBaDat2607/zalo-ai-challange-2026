@@ -49,7 +49,8 @@ UNITS = r"(?:nghìn|ngàn|triệu|tỷ|tỉ|k|đồng|giờ|h|phút|độ|phần
 NUMW = r"(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|trăm)"
 DIGIT_UNIT = re.compile(rf"(?<![\wÀ-ỹ])\d[\d.,:]*\s*{UNITS}(?![\wÀ-ỹ])", re.I)
 WORD_UNIT = re.compile(rf"(?<![\wÀ-ỹ]){NUMW}(?:\s+{NUMW})*\s+{UNITS}(?![\wÀ-ỹ])", re.I)
-FILES = ["t2a", "t2b", "t3", "t4", "t5", "t6", "t7"]
+GEMINI_TEXT = {"t7", "t8", "t9"}  # request text written by Gemini (T8: partly substitution only)
+FILES = ["t2a", "t2b", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]
 
 
 def words(text: str) -> list:
@@ -308,10 +309,10 @@ def main() -> None:
             # affected, so for T7 the particle share is reported, not enforced. It is label-neutral (the answer is the
             # tool calls, and the restatement target is the variant as said). in_vocab and the per-unit number mix stay
             # hard for every file.
-            particle_ok = kind == "t7" or abs(st["particle"] - st["particle_ref"]) <= 0.05
+            particle_ok = kind in GEMINI_TEXT or abs(st["particle"] - st["particle_ref"]) <= 0.05
             info = {"rows": len(rows), "kept": len(kept), "dropped": {g: len(v) for g, v in fails.items()},
                     "examples": {g: v[:4] for g, v in fails.items()}, "G4": st,
-                    "G4_particle_reported": kind == "t7",
+                    "G4_particle_reported": kind in GEMINI_TEXT,
                     "G4_pass": st["in_vocab"] >= 0.97 and particle_ok
                     and (st["digits_gap"] <= 0.10 or st["digit_spans"] < 30),
                     **g3(name, kept, real_asks)}
