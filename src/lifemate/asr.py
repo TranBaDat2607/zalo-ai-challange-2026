@@ -176,6 +176,53 @@ def lookup_decode(model, features: torch.Tensor, prompt: list, eos: int, limit: 
     return out[:limit], passes
 
 
+@torch.inference_mode()
+def beam_decode(model, features: torch.Tensor, prompt: list, eos: int, limit: int, beams: int = 5, keep: int = 5) -> list:
+    """Beam search over one clip (``features`` of batch 1): the ``keep`` best finished hypotheses as (tokens, score),
+    best first, tokens without the end token, score = summed log-probability / length (the length penalty of 1.0 that
+    transformers' generate uses). Stops when ``beams`` hypotheses have finished or at ``limit`` tokens, where the
+    unfinished beams count as finished. With ``beams=1`` it is the greedy decode of ``greedy_decode``
+    (tests/test_beam_decode.py). Runner-up hypotheses as extra options: improve_plan.md step 1c (HyPoradise)."""
+    encoded = model.get_encoder()(features).last_hidden_state
+    decoder, head = model.get_decoder(), model.proj_out
+    limit = max(1, min(limit, getattr(model.config, "max_target_positions", 448) - len(prompt)))
+    device = features.device
+    result = decoder(input_ids=torch.tensor([list(prompt)], device=device), encoder_hidden_states=encoded, use_cache=True)
+    cache = result.past_key_values
+    logp = torch.log_softmax(head(result.last_hidden_state[:, -1]).float(), -1)[0]
+    alive, finished = [([], 0.0)], []  # (tokens so far, summed log-probability)
+    while True:
+        # logp[b, v]: summed log-probability of beam b followed by token v; the best 2 x beams candidates in order
+        vocab = logp.shape[-1]
+        top = torch.topk(logp.reshape(-1), min(2 * beams, logp.numel()))
+        nxt, rows = [], []
+        for total, flat in zip(top.values.tolist(), top.indices.tolist()):
+            b, token = divmod(flat, vocab)
+            tokens = alive[b][0]
+            if token == eos:
+                if len(finished) < beams:
+                    finished.append((tokens, total / (len(tokens) + 1)))
+                continue
+            nxt.append((tokens + [token], total))
+            rows.append(b)
+            if len(nxt) == beams:
+                break
+        if len(finished) >= beams or not nxt or len(nxt[0][0]) >= limit:
+            if len(finished) < beams:  # the token limit: unfinished beams count as finished
+                finished += [(t, s / len(t)) for t, s in nxt]
+            break
+        alive = nxt
+        index = torch.tensor(rows, device=device)
+        cache.reorder_cache(index)
+        result = decoder(input_ids=torch.tensor([[t[-1]] for t, _ in alive], device=device),
+                         encoder_hidden_states=encoded.expand(len(alive), -1, -1), past_key_values=cache, use_cache=True)
+        cache = result.past_key_values
+        logp = torch.log_softmax(head(result.last_hidden_state[:, -1]).float(), -1) + torch.tensor(
+            [s for _, s in alive], device=device)[:, None]
+    finished.sort(key=lambda h: -h[1])
+    return finished[:keep]
+
+
 def merge_adapters(model, adapters: list):
     """``model`` with one LoRA adapter merged in, or with the mean of several adapters' deltas (an average of
     independently trained readers, log.md 5 Nov 2026), exactly as ``export_models.merge_mean`` makes the LLM soup."""
@@ -192,7 +239,9 @@ class Whisper:
     """Any Whisper checkpoint, optionally with a fine-tuned LoRA adapter merged into it. ``adapter`` may join several
     adapters of the same base with "+": their deltas are averaged into one model of the same size."""
 
-    def __init__(self, name: str, adapter: str = None):
+    def __init__(self, name: str, adapter: str = None, edit=None):
+        """``edit``: a weight-space edit program (lifemate.wsp) applied to the averaged change before it is merged; None
+        merges as before."""
         from transformers import AutoProcessor, WhisperForConditionalGeneration
         # GPU: float16 as everywhere else. CPU (only a smoke test of the offline package): the LLM's CPU dtype, float32 unless
         # LIFEMATE_CPU_DTYPE says otherwise (bfloat16 lets both models fit in 16 GB of RAM).
@@ -201,7 +250,11 @@ class Whisper:
         adapters = [a for a in (adapter or "").split("+") if a]
         self.processor = AutoProcessor.from_pretrained(adapters[0] if adapters else name)
         self.model = WhisperForConditionalGeneration.from_pretrained(name, dtype=self.dtype).to(self.device).eval()
-        self.model = merge_adapters(self.model, adapters)
+        if edit is not None and adapters:
+            from .wsp import load_edited
+            self.model = load_edited(self.model, adapters, None, edit).eval()
+        else:
+            self.model = merge_adapters(self.model, adapters)
         enable_short_context(self.model)
         tok = self.processor.tokenizer
         tok.set_prefix_tokens(language="vi", task="transcribe")
@@ -324,10 +377,11 @@ class WhisperReadings:
     every pass runs at a merged model's speed. Distinct parameters: the base and the adapters (PhoWhisper-medium and
     five r32 adapters: 0.94B; the averaged model is computed from them at load time)."""
 
-    def __init__(self, name: str, adapters: str):
+    def __init__(self, name: str, adapters: str, edit=None):
+        """``edit``: weight-space edit of the main (averaged) reading only; the single readings stay as trained."""
         from transformers import WhisperForConditionalGeneration
         paths = [a for a in adapters.split("+") if a]
-        self.main = Whisper(name, "+".join(paths))
+        self.main = Whisper(name, "+".join(paths), edit)
         self.processor, self.prompt, self.eos = self.main.processor, self.main.prompt, self.main.eos
         self.device, self.dtype = self.main.device, self.main.dtype
         base = WhisperForConditionalGeneration.from_pretrained(name, dtype=self.dtype).to(self.device).eval()

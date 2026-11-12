@@ -1391,3 +1391,2318 @@ ASR improvement affects the final result").** Plan `scripts/plans/final1_s2027.j
 - Rules measured on `harm-check5` with `post_rules.py`. State-safe batch-habit rules (calendar end, rule title) give +0.35 (3 samples, none down). Contact-name rewrite gives +0.09; batch-A list_events gives +0.00; the asks are already well formed (37/37).
 - Recommendation, not started and waiting for the user's go: worked notes before the calls (distilled reasoning, aimed at batch C), on acc2 or acc3 next to the four-copy final. The keep/drop rule and schedule are in `research_report.md` section 3.
 - Nothing was launched, uploaded or downloaded.
+
+## Worked notes: design, written before any training (7 Nov 2026, 15:40 GMT+7)
+
+The user's `/goal`: run the worked-notes experiment of `research_report.md` section 3, end to end, with a before/after
+table and, if kept, a ready-to-upload `outputs/<run>/submission.jsonl`. Nothing is uploaded to the leaderboard.
+
+**What a note is.** One short Vietnamese paragraph inside the first think block of the final turn, right after the
+restated request (`<think>\n{audio_text}\n{note}\n</think>\n\n<tool_call>...`). Later steps are unchanged. A note may use
+only what the model sees before its first call: the time, profile, history (with earlier tool results), and the
+request. Its content covers dates and times resolved with the arithmetic, counts, what "đó/ổng/bữa đó" points to, the
+first tool by name (with a short reason when not obvious), the missing parameter for an ask, and "không gọi tool" with a
+reason for an empty answer.
+
+**Who writes them.** One Sonnet subagent (`model: sonnet`), Read and Write tools only, reading only `notes/GUIDE.md`
+and `notes/inputs/batch_NNN_pK.txt`. No external API. The inputs hold the 1,159 non-validation train samples only
+(`scripts/notes/make_inputs.py`, shuffled with seed 2026 into 24 batches of 50; the script asserts that no validation id
+appears in any input file). Values that only a tool result of the final turn reveals are masked in the gold calls the
+writer sees.
+
+**Checker (`scripts/notes/check_notes.py`, written before the first note).** A note passes when it:
+- is one line, at most 60 words and 100 Qwen tokens, without `< > { }`;
+- belongs to the right batch, and is not a validation sample (the raw file is also searched for every validation id);
+- names the first gold tool, and names only installed tools;
+- states every *required* gold value: dates D/M, times H:MM, numbers in digits, IDs verbatim, the ask's tool and
+  parameters; "không gọi tool" when gold calls nothing;
+- states nothing contradictory:
+  - every date, time, number and ID in it is gold, visible, a spoken number, or simple arithmetic on those;
+  - weekdays match their dates;
+  - no 12-hour mix-up against a gold time;
+  - no ID that only a result of this turn reveals.
+
+**Sorting gold values (`scripts/notes/notes_common.py`).** A value is *required* when it is knowable at step 1. It is
+*optional* (allowed, not required) when it may come from a read of this turn:
+- a value a read returns;
+- a count, sum or product over read values, or price × a spoken ratio;
+- a time relative to a read event, or a time minus a route duration.
+
+It is *hidden* (forbidden) when it is an ID that only a result reveals. The writer flagged 7 values that the first
+versions still required (15 l × fuel price, the sum of two SMS amounts, the members of a group minus the user, 16:00 minus
+the route time, 2 chỉ × the ring price, the dose time from `medication.list`, and 9:30 − 20 min − route time). The rules
+were widened each time, and those notes were rewritten to state the rule rather than the value. The checker also learnt
+Vietnamese number words ("hai lăm ngàn rưỡi" = 25500, digit-by-digit phone numbers), e-mail addresses, enum values,
+dates from earlier messages, and "hôm qua". A false alarm costs a rewrite. A missed leak would teach the model to guess
+read results, so the rules lean towards optional.
+
+**Pass rates so far** (first pass, under the checker version of the time; the final version re-checks every note):
+- pilot 19/20;
+- batch 000 rest and batch 001: 47/50 and 47/50;
+- batches 002 and 003: 49/50 and 49/50.
+
+All failures before the final checker were checker gaps or the 7 leaks above. Under the final checker, all 200 pass;
+the 7 leaky notes were rewritten.
+
+**Pilot usage:** 72 k Sonnet tokens for 20 notes (about 3.6 k per sample, 47 s). Notes average 37 Qwen tokens (max
+63) and 21 words.
+
+**Code** (tests: `tests/test_notes.py`, suite 53 passed):
+- `prompts.encode_conversation(..., note=)` and `prompts.think_lead`;
+- `train --notes package|file`: notes from `src/lifemate/notes.jsonl`, built by `scripts/notes/build_package_notes.py`.
+  It refuses notes for held-out ids, and masking and app dropping use the same random streams as E1;
+- `infer`/`solve --first-tokens N`: the first turn may decode N tokens instead of 256 (the note sits there);
+- `train --fla DIR`: a speed option only. It installs flash-linear-attention 0.5.2 into a private folder for the
+  training process, so transformers uses FLA's chunked gated-delta-rule kernel. The inference processes and the Docker
+  image keep the reference path. It is tested first in `dangvudinh/lifemate-fla-smoke` (21 steps, reference on GPU0 and
+  FLA on GPU1; plan `scripts/plans/fla_smoke.json`).
+
+**Training and validation (plans `scripts/plans/notes_folds.json` and `notes_folds_fla.json`).** One acc3 session:
+- **Training.** GPU0 trains `n1` (E1 recipe: exp7 transcripts, `--mask-names 0.3`, 2 epochs, `--synth package`,
+  `--tool-drop 0.5`, `--label-history`, `--denoise`, plus `--notes package`, seed 2026). GPU1 trains `n2`, the same
+  with seed 2027. These are the seeds of `e1` and `e1s2`.
+- **Validation.** Each GPU waits for the other's adapter. Then the averaged pair (`--adapter n1,n2`, i.e.
+  `merge_mean`, the soup procedure) runs on the 386 samples with the unchanged five-copy transcripts
+  (`auto:avg5_train.json`): `--budget-s 60 --denoise --first-tokens 512`, two shards.
+- **Timing control.** The baseline pair (`e1`, `e1s2` from `chmchm1201/lifemate-soup-llm`) runs on the first 100
+  validation samples in the same session. Its calls must equal `harm-check5`'s (drift check). Its seconds measure that
+  session's machine speed.
+- The 564 synthetic conversations of `--synth package` keep no note: the user scoped the notes to train samples.
+
+**Keep-or-drop rule (fixed now, before any result; from research_report.md section 3 and the user's goal).** Keep the
+notes only if all of these hold, against `outputs/harm-check5/avg5_eval` (66.71):
+1. the validation mean is above 66.71;
+2. the random half is not worse (difference ≥ 0);
+3. the held-out-app half is not worse (difference ≥ 0);
+4. batch C (ids 919+) is up;
+5. the slowest sample is under 30 s at A30 speed (T4 seconds / 2);
+6. the mean seconds per sample rises by at most 50 %, raw means against harm-check5's 9.59 s, as earlier runs were
+   compared. The machine-adjusted ratio from the control is reported, not used.
+
+`scripts/notes/compare_notes.py` applies the rule and prints the paired 95 % intervals (overall, A/B/C, both halves,
+reweighted 24/32/44). Training loss is reported as in-sample only.
+- **If dropped:** stop and report. The four-copy final stays the plan.
+- **If kept:** two all-data copies with notes, at 1.15× epochs (2.3), averaged. Then public test with the five-copy
+  transcripts, checked against the `final1` submission format.
+
+### Progress: batches 004-010, checker update, speed test (7 Nov 2026, 16:50 GMT+7)
+
+**Notes.** 550 of 1,159 notes are saved (`notes/batch_000.jsonl` … `batch_010.jsonl`), and all pass the current checker.
+First-pass rates under the checker of the time:
+- batches 004, 005 and 006: 47, 49 and 48 of 50;
+- batches 007 to 010: 193 of 200.
+
+The 7 failures in 007 to 010 were all checker gaps: the notes were correct, so the checker was fixed, not the notes.
+- `note_numbers` reads scaled money ("35,2 triệu" = 35200000).
+- "rưỡi" allows x.5 values and their products ("tiếng rưỡi" × 15000 = 22500; "triệu rưỡi" = 1500000).
+- An e-mail address that gold sends is a value, not an ID.
+- Enum values of a tool schema (car4) are never hidden IDs.
+- A time may differ by a duration shown or said earlier (8:30 + 42 phút) from an exact time, but not from the
+  5-minute grid of an hour.
+
+**Classifier (causality), now more cautious.** When any call comes earlier in the final turn, a value in a later call
+that the latest request does not say outright is optional. This holds even if an older turn shows it, since a match
+can be chance: train_0381's alarm 9:00 came from the football event read in this turn, while 9:00 also appeared in an
+older reminder. Only a time said in the latest request stays required, as a time; its date may come from the read
+(train_0952: "chín giờ sáng" with dates from voucher expiries). History results in the writer's inputs are now cut at
+1800 characters instead of 900. The inputs were rebuilt, and the ids and order are unchanged (checked with `cmp`
+against the first `order.json`).
+
+**Leak review by hand.** `optional_report.py` now lists only optional values that a note states and that neither the
+request nor the history shows. For batches 000 to 010 it lists 26 notes. I checked each against the visible text, and
+all 26 are worked out from the request or an earlier turn ("bảy rưỡi sáng = 7:30", "họp 19:30 (lượt trước) trừ 2 tiếng
+= 17:30", "ba trăm = 300000", "15:00 − 13:35 = 85"). None states a value that only a read of this turn gives.
+
+**Speed test (`dangvudinh/lifemate-fla-smoke`, 21 steps, same seed, one T4 each):**
+
+| | reference (GPU0) | FLA 0.5.2 (GPU1) |
+|---|---|---|
+| step 1 loss | 0.5339 | 0.5341 |
+| step 1 elapsed | 0.5 min | 5.4 min (Triton compile) |
+| steps 1 to 20 | 10.1 min (0.53 min/step) | 10.9 min (0.57 min/step) |
+| step 20 loss | 0.4106 | 0.4197 |
+| total | 11.1 min | 16.8 min |
+
+FLA's kernel was used (the log says so), but on the T4 it is about 8 % slower per step and adds about 5 minutes of
+compiling. A LoRA step on a 4B model is bound by the dense matmuls: about 6 × 4e9 × 3k tokens ≈ 70 TFLOP per sample,
+about 8 s on a T4. So the linear-attention kernel is not the bottleneck. Decision: no `--fla`; the plans without
+`_fla` are used. causal_conv1d also falls back to its reference code, but it is a small conv, and a CUDA build has no
+offline wheel here; not worth the risk.
+
+**Quota (week reset 7 Nov 07:00 GMT+7):** acc2 29.65 h, acc3 30 h, main 30 h. The fold session runs on acc3.
+
+**Writer:** the first Claude account hit its weekly limit at the start of batch 011, before any file was written. The
+user switched accounts, and the same writer resumed (16:48).
+
+### Notes finished; fold session pushed (7 Nov 2026, 17:17 GMT+7)
+
+**All 1,159 notes are in `src/lifemate/notes.jsonl`, and 0 were dropped.** Each one was checked again by
+`build_package_notes.py`. Mean 22.8 words and 41.1 Qwen tokens (max 57 words, 93 tokens).
+- **First pass** (the writer's first version of each note):
+  - under the final checker: 1,154 of 1,159 (99.6 %);
+  - under the checker of the time: 193/200 for batches 007-010, 298/300 for 011-016, and 303/309 for 017-023.
+- **Rewrites:** 13 notes, through fix files in `notes/parts/*_fix1.jsonl`:
+  - 7 values the writer flagged itself as coming from reads (batches 000-002);
+  - 2 notes over 100 tokens (train_1511, train_0773; every digit is one token);
+  - 1 note writing "7:45 tối" next to 19:45 (train_0178);
+  - 2 notes not naming the first gold tool (train_1612, train_1579);
+  - 1 leak found by the second scan (train_1634).
+- **Checker gaps fixed in this round** (no note changed for them): a link the history shows is a value, not a tool or
+  an ID; "chín chục" = 90; a capitalised number word after ":" or "." is a number, not a name.
+
+**Leak review.**
+- **Optional report:** 41 notes state a value that may depend on a read and is not shown verbatim. I checked all 41
+  against the request and history. Each is worked out from what the user said or an earlier turn ("bảy rưỡi sáng =
+  7:30", "hạn 5 giờ chiều 12/10" in an older group chat, "một trăm rưỡi = 150000").
+- **Second scan** (`read_leak_scan.py`): it lists numbers and times that a note states, that a *read* of the final turn
+  returns, and that the request and history do not show. It listed 9 notes. 8 were fine ("nửa tiếng" = 30, 4 m =
+  400 cm, 2 tấn = 2000 kg, 8:30 − 2 tiếng). The ninth, train_1634, was a real leak: "có hai phần thưởng (voucher 100
+  nghìn, 50 nghìn)" came from that turn's `loyalty.get_points`. The checker had let 100000 through as 100 × 1000. It
+  was rewritten as the rule only. After the rewrite, 6 notes remain on the list, all fine.
+
+**Validation check, independent of the checker.** None of the 386 validation sample ids (`splits.json` random 202 +
+apps 184) appears anywhere in `src/lifemate/notes.jsonl` or in any file under `notes/` (inputs, parts, fixes, batch
+files). The 6 `held_apps` entries are app names, not sample ids.
+
+**Writer usage:** 8 rounds of the one Sonnet writer, 4.14 M subagent tokens and 27.5 minutes of work in all. The pilot
+estimate was 3.6 k tokens per sample, or 4.2 M. The first Claude account hit its weekly limit during this; the user
+switched accounts.
+
+**Code:** `chmchm1201/lifemate-code` was uploaded at 17:15 (BUILD "worked notes: 1159 checked notes, --notes,
+--first-tokens"), downloaded again and diffed: identical to `src/lifemate`, notes included. Tests: 53 passed.
+
+**Run `chmchm1201/lifemate-notes-folds`**, pushed 17:17 GMT+7:
+`kg.py --account acc3 push --hours 11.5 --dataset chmchm1201/lifemate-asr-exp7 --dataset chmchm1201/lifemate-avg5-transcripts --dataset chmchm1201/lifemate-soup-llm notes-folds jobs -- --plan "$(tr -d '\n' < scripts/plans/notes_folds.json)" --deadline-hours 11.2`.
+- No FLA.
+- Expected time: about 7.6 h of training (858 steps × 0.53 min), then about 45 min of validation on two GPUs and
+  8 min of control, so results around 02:00 GMT+7 on 8 Nov.
+- The keep-or-drop rule is the one fixed above, applied by `compare_notes.py`.
+
+### All-data step prepared, used only if the notes are kept (7 Nov 2026, 17:22 GMT+7)
+
+These steps were prepared in case the fold result says KEEP. Nothing trains before the decision.
+- **Transcripts:** `chmchm1201/lifemate-avg5-public` holds `avg5_public_test.json`, a byte copy of
+  `outputs/final1/avg5_asr/public_test.json` (the five-copy public transcripts behind the 66.68 public file). It was
+  downloaded again and compared: identical.
+- **Two sessions instead of one, to keep the epochs.** The all-data set has 2,102 conversations (1,538 real + 564
+  synthetic), so 2.3 epochs (1.15× E1's 2.0) is 1,209 steps, about 11.1 h at final1's 0.55 min/step. That leaves no
+  room for public inference in a 12 h session: final1's single-GPU inference took 93 min, and notes add about 30 %. The
+  earlier one-session plan would have stopped training at 10.4 h (about 2.14 epochs). So:
+  - `scripts/plans/notes_full.json` trains only: `a1` with seed 2026 and `a2` with seed 2027, the E1 recipe plus
+    `--notes package`, `--epochs 2.3`, `--max-hours 11.3` (a cap; it binds only above 0.56 min/step). Command:
+    `kg.py --account acc3 push --hours 12 --dataset chmchm1201/lifemate-asr-exp7 notes-full jobs -- --plan "$(tr -d '\n' < scripts/plans/notes_full.json)" --deadline-hours 11.8`.
+  - `scripts/plans/notes_public.json` then runs the averaged pair on public test with the five-copy transcripts,
+    `--denoise --first-tokens 512 --budget-s 60`, on two shards. Command:
+    `kg.py --account acc3 push --hours 2.5 --from-kernel chmchm1201/lifemate-notes-full --dataset chmchm1201/lifemate-avg5-public notes-public jobs -- --plan "$(tr -d '\n' < scripts/plans/notes_public.json)" --deadline-hours 2.3`.
+- **Check:** `scripts/notes/finalize_public.py <run>/public_notes outputs/notes-full/submission.jsonl` merges the
+  shards in public order and checks the final1 format: 634 rows, same id order, keys `id`, `tool_calls`, `state_hash`,
+  call shape, a 64-hex hash, and every detail row present. Self-test: rebuilding final1's file from its shard gives a
+  byte-identical file.
+- The FLA plan variants (`notes_folds_fla.json`, `notes_full_fla.json`) were removed, since FLA is not used.
+
+## Handoff: worked-notes experiment (7 Nov 2026, 17:35 GMT+7)
+
+The user cleared the goal and turned this machine off. The Kaggle run below keeps going on Kaggle's servers. Turning
+the machine off stops only the local waiter. This section is the starting point for the next session.
+
+### What was done (7 Nov)
+
+1. **Design first.** The design and the keep-or-drop rule were written before any training, in "Worked notes: design,
+   written before any training" above. Sources: research_report.md section 3 (its TEMPORARY section ignored), eda.md,
+   CLAUDE.md and this log.
+2. **Code** (`tests/test_notes.py` added; suite: 53 passed):
+   - `src/lifemate/prompts.py`: the note goes after the restated request in the thinking block of the first step of
+     the final turn;
+   - `src/lifemate/train.py`: `--notes package|FILE`, which refuses notes for held-out ids, plus `--fla DIR`, a tested
+     speed option that is not used;
+   - `src/lifemate/infer.py` and `src/lifemate/solve.py`: `--first-tokens N`, the token limit of the first step.
+3. **Note tools** in `scripts/notes/`:
+   - `notes_common.py`: sorts each gold value as required, optional (may come from a read of the final turn) or
+     hidden;
+   - `make_inputs.py`: the writer's inputs, validation removed;
+   - `check_notes.py`: the checker;
+   - `assemble.py`: merges parts and fixes, checks them and saves `notes/batch_NNN.jsonl`;
+   - `optional_report.py` and `read_leak_scan.py`: the two leak reviews;
+   - `build_package_notes.py`: builds `src/lifemate/notes.jsonl`;
+   - `compare_notes.py`: applies the keep-or-drop rule;
+   - `finalize_public.py`: merges the public shards and checks the final1 format.
+
+   The writer's instructions are in `notes/GUIDE.md`.
+4. **Notes.** One Sonnet writer wrote notes for the 1,159 train samples outside validation. It never saw the 386
+   validation samples.
+   - All 1,159 pass the checker, and 0 were dropped.
+   - 13 were rewritten: too long, first tool not named, a value only a read could give, or a 12-hour time next to its
+     24-hour form.
+   - 50 flagged notes were checked by hand, and 1 real leak was found and rewritten (train_1634).
+   - No validation id appears in any note file or input.
+   - The writer used 4.14 M tokens.
+
+   Details are in "Notes finished; fold session pushed" above.
+5. **Speed.** The FLA kernels were about 8 % slower on a T4, so they are not used.
+6. **Uploads to acc3** (chmchm1201), each downloaded again and compared as identical:
+   - `lifemate-code`: the current `src/lifemate`, including `notes.jsonl`;
+   - `lifemate-avg5-public`: `avg5_public_test.json`, a copy of `outputs/final1/avg5_asr/public_test.json`.
+7. **Run pushed:** `chmchm1201/lifemate-notes-folds` at 17:17 GMT+7, plan `scripts/plans/notes_folds.json`.
+   - **GPU0:** `n1`, the E1 recipe plus `--notes package`, seed 2026.
+   - **GPU1:** `n2`, the same with seed 2027.
+   - **Then:**
+     - `notes_eval`: the averaged pair (soup) on the 386 validation samples, with the unchanged five-copy transcripts
+       `avg5_train.json`, `--denoise --first-tokens 512 --budget-s 60`, two shards;
+     - `control_eval`: the old e1 + e1s2 pair on the first 100 samples, as a timing and drift control.
+
+### Current state (17:35 GMT+7)
+
+- **Running:** `chmchm1201/lifemate-notes-folds` on Kaggle acc3. It should finish around 02:00 GMT+7 on 8 Nov; the
+  session's hard limit is 11.5 h, which ends at 04:47. Nothing else is running.
+- **No result yet.** No ledger entry has been added. The accepted baseline stays `0008_harm-check5-avg5asr` (66.71 on
+  validation), and the public best stays final1 (66.68).
+- **Quota:** acc3 had 30 h, and this run uses about 9 h; acc2 has 29.65 h; main has 30 h. The weekly reset is 14 Nov
+  07:00 GMT+7.
+- **Not committed to git:**
+  - modified: `log.md`, `src/lifemate/{infer,prompts,solve,train}.py`;
+  - new: `notes/`, `scripts/notes/`, `scripts/plans/{fla_smoke,notes_folds,notes_full,notes_public}.json`,
+    `src/lifemate/notes.jsonl`, `tests/test_notes.py`.
+
+  `research_report.md` also has a stray line "/" at its end, added at 16:59 and not by Claude; look at it before
+  committing.
+
+### What to do next, in order
+
+Run everything from the repo root.
+
+1. **Status:** `python scripts/kg.py --account acc3 status notes-folds`. If it shows an error, collect it (step 2),
+   read the end of `outputs/notes-folds/lifemate-notes-folds.log` and report. If a step fails twice, stop and report.
+2. **Collect** (small files only):
+   `python scripts/kg.py --account acc3 collect notes-folds --pattern '(\.json$|\.jsonl$|\.log$)'`
+3. **Sanity checks:**
+   - `outputs/notes-folds/jobs.json`: every step has exit 0.
+   - The log shows the BUILD line "worked notes: 1159 checked notes", "worked notes: 1159", and about 1,159 noted out
+     of 1,716 conversations for each training run.
+   - `n1/metrics.json` and `n2/metrics.json` show about 858 steps (2 epochs). Training loss is in-sample: report it,
+     but never use it to decide.
+   - `notes_eval` has 386 detail rows, and `control_eval` has 100.
+4. **Compare:**
+   `python scripts/notes/compare_notes.py outputs/notes-folds/notes_eval outputs/harm-check5/avg5_eval --control outputs/notes-folds/control_eval --out outputs/notes-folds/decision.json`
+   - **Control:** "identical calls" should be 100 of 100, which shows nothing else drifted.
+   - **Decision:** KEEP only if all six hold: mean above 66.71; random half not worse; held-out-app half not worse;
+     batch C up; the slowest sample under 30 s at A30 speed (T4 seconds / 2); the mean time up by at most 50 %, on
+     raw means against 9.59 s.
+5. **Record:**
+   - Ledger:
+     `PYTHONPATH=/home/nammovuivui/.claude/plugins/cache/claude-code-kaggle-grandmaster/kaggle-grandmaster/1.20.0 /home/nammovuivui/anaconda3/envs/kaggle-grandmaster/bin/python -m kgkit ledger add notes-folds <overall notes score> --parent 0008_harm-check5-avg5asr --notes "<diff, 95 % interval, decision>"`.
+   - Add a log.md entry with the before/after table: overall, batches A, B and C, both halves, reweighted 24/32/44,
+     seconds per sample, and paired 95 % intervals.
+6. **If DROP:** stop and report to the user. The final stays as planned: final1-style files, public 66.68.
+7. **If KEEP** (everything is on acc3; quota is enough):
+   1. Train the two all-data copies, 2.3 epochs, about 11.3 h:
+      `python scripts/kg.py --account acc3 push --hours 12 --dataset chmchm1201/lifemate-asr-exp7 notes-full jobs -- --plan "$(tr -d '\n' < scripts/plans/notes_full.json)" --deadline-hours 11.8`
+   2. When it is complete, run public test, about 1.3 h:
+      `python scripts/kg.py --account acc3 push --hours 2.5 --from-kernel chmchm1201/lifemate-notes-full --dataset chmchm1201/lifemate-avg5-public notes-public jobs -- --plan "$(tr -d '\n' < scripts/plans/notes_public.json)" --deadline-hours 2.3`
+   3. Collect it: `python scripts/kg.py --account acc3 collect notes-public --pattern '(\.json$|\.jsonl$|\.log$)'`
+   4. Merge the shards and check the format:
+      `LIFEMATE_DATA=$PWD/train+public_test/train+public_test python scripts/notes/finalize_public.py outputs/notes-public/public_notes outputs/notes-full/submission.jsonl`
+      This checks 634 rows in final1's id order, the keys `id`, `tool_calls` and `state_hash`, and every detail row
+      present.
+   5. Add the ledger entry and a log.md entry. The user uploads `outputs/notes-full/submission.jsonl` by hand at
+      challenge.zalo.ai; Claude never uploads.
+   6. Later, outside this goal: the Docker package would need the averaged `a1`/`a2` LLM exported into
+      `models/llm`. That is a multi-GB download, so ask the user first.
+
+## Worked-notes fold run: result, DROP (8 Nov 2026)
+
+`chmchm1201/lifemate-notes-folds` completed; all four steps per GPU exited 0. n1/n2: 858 steps, 2.0 epochs, 1,159
+noted samples, notes in 1,152 of 1,716 conversations. `notes_eval` 386 rows, `control_eval` 100 rows; control:
+100/100 identical calls, so nothing else drifted. `compare_notes.py` → `outputs/notes-folds/decision.json`.
+
+| slice | n | notes | 0008 | diff | paired 95 % |
+|---|---|---|---|---|---|
+| overall | 386 | 66.01 | 66.71 | -0.70 | -4.60..+3.13 |
+| batch A | 59 | 87.67 | 79.51 | +8.17 | +0.31..+16.64 |
+| batch B | 135 | 73.18 | 72.99 | +0.19 | -5.78..+6.23 |
+| batch C | 192 | 54.32 | 58.37 | -4.05 | -9.97..+1.83 |
+| random half | 202 | 67.37 | 70.96 | -3.58 | -8.63..+1.46 |
+| held-out-app half | 184 | 64.52 | 62.06 | +2.47 | -3.40..+8.36 |
+| reweighted 24/32/44 | | 68.36 | 68.12 | +0.24 | |
+
+Time: 11.48 s/sample mean vs 9.59 (raw ×1.20, machine-adjusted ×1.33); max 24.3 s T4 (12.2 s A30 est.).
+Rule: mean above 66.71 ✗, random half ✗, held-out-app ✓, batch C up ✗, speed ✓ ✓ → **DROP**. Ledger: notes-folds.
+The notes-full / notes-public runs are not pushed. Final stays final1-style (public 66.68, validation 66.71).
+
+## Why the notes helped batch A and hurt batch C (8 Nov 2026, 06:15 GMT+7, local CPU only)
+
+Reproduce: `LIFEMATE_DATA=$PWD/train+public_test/train+public_test python scripts/notes/why_notes.py outputs/notes-folds/notes_eval outputs/harm-check5/avg5_eval`.
+
+**By batch and half** (notes − baseline, samples up/down):
+
+| | random half | held-out-app half |
+|---|---|---|
+| A | +8.17 (6/1) | — |
+| B | −9.31 (2/7) | +5.96 (12/6) |
+| C | −7.94 (5/15) | −0.47 (14/12) |
+
+The batch A gain rests on 7 changed samples (6 up, 1 down): two-sided sign test p = 0.125, and the slice was picked
+after the results. Seed-to-seed swings in batch A between earlier runs were −3.6 to +2.0.
+
+**By what the answer key does** (the clearest split):
+
+| answer key | n | diff | up/down | A | B | C |
+|---|---|---|---|---|---|---|
+| acts, no read needed | 95 | **+5.26** | 14/6 | +25.0 | +7.14 | +1.19 |
+| acts after reads | 237 | −0.04 | 24/24 | +9.09 (4/0) | −1.66 | −2.13 |
+| **asks after reads** | 35 | **−16.03** | 1/9 | +0.83 | −33.3 | **−22.38 (0/7)** |
+| asks directly | 4 | −50.0 | 0/2 | | | |
+| empty | 15 | 0 | 0/0 | | | |
+
+Ask/act against the key: baseline asks correctly on 27 of 39 ask samples, notes on 19; notes act where the key asks
+17 times (baseline 10) and ask where the key acts 14 times (baseline 10).
+
+**Mechanism.** The note is written before any read, so it fixes the plan before the agent sees what the reads return.
+- When the plan does not depend on the reads (spoken times to compute, several tasks in a row, a value to look up and
+  use), the note helps: "45 phút nữa" = 13:10 + 45 = 13:55 (train_0188), both transfers from the right account
+  (train_0206, 0320), "+2000 bước" after reading today's steps (train_1371), 14:00 + 3 h (train_1312). Batch A is made
+  of such requests.
+- When the right move depends on what a read returns (two subscriptions match → ask which; a condition on an SMS), the
+  note's plan pushes the model to act anyway: train_0780, 0857, 0974, 1164, 1537, 1689, 1713, 0931 (act where the key
+  asks), train_1027 and 0782 ("chỉ đọc", stops after the read where the key acts). Batch C is made of such requests.
+- Invented details in the note leak into arguments: `delay_minutes` 60 (train_1396), "xăng 92" (0960), `time` on
+  workouts (0703, 0905), `action` "archive" copied from the tool name `email.archive` (1597), a wrong date overriding
+  the spoken one (0701), inverted lock values (1746, 1618).
+
+**A leak in the training notes that the checker did not catch: decisions, not values.**
+- "không xác định được thì sys.ask_missing_info" appears in 72 training notes, and the key asks in all 72. In training
+  the phrase is a perfect "will ask" signal; at test time the model must guess it before the read. It guessed wrong both
+  ways (train_0883, 0953, 1527, 0793, 0833: asked where the key acts).
+- "chỉ đọc" appears in 30 notes; in 29 the key only reads, 12 of them conditional requests where the condition turned
+  out false, which the writer knew from the key.
+- The checker forbade values and IDs that only a read reveals. It did not forbid stating the outcome of a read
+  (ask or act, condition true or false). A future note design must stop at "read X, then decide".
+
+**Routing rules replayed on validation** (chosen after seeing the results, so upper estimates):
+
+| rule | validation | A | B | C | reweighted 24/32/44 |
+|---|---|---|---|---|---|
+| baseline everywhere | 66.71 | 79.5 | 73.0 | 58.4 | 68.12 |
+| notes everywhere | 66.01 | 87.7 | 73.2 | 54.3 | 68.36 |
+| notes for batch A only | 67.96 | 87.7 | 73.0 | 58.4 | 70.08 |
+| notes unless the baseline reads | 68.01 | 82.9 | 74.8 | 58.6 | 69.64 |
+| best of the two per sample (ceiling) | 74.68 | 89.2 | 80.4 | 66.2 | 76.27 |
+
+A public test of "notes for batch A only" would differ from the plain file only on about 150 batch-A rows; from the
+validation spread of per-sample differences (sd 0.32), its standard error is about 0.6 points overall.
+
+**State of the final, checked now.** The final LLM is still one all-data copy (`final1`, seed 2027, public 66.68).
+The averaged pair was validated on fold copies: soup − e1 +2.40 (−0.31..+5.09), soup − e1s2 (final1's seed) +1.16
+(−1.81..+4.13). The four-copy final planned for 7 Nov was never trained. `models/llm` is still the 3 Nov rehearsal
+LLM. GPU left (06:00 GMT+7): main 30.0 h, acc2 29.3 h, acc3 21.5 h; reset 14 Nov 07:00 GMT+7.
+
+### Proposed next steps (waiting for the user's go)
+
+1. **acc3, today: two more all-data copies, then public with the three-copy average.** GPU0 seed 2026, GPU1 seed 2028,
+   final1's recipe and flags (`--max-hours 9.3`); then each GPU runs half of public with `--adapter
+   final1,s2026,s2028` (merge_mean) and the five-copy transcripts. About 10.5 h.
+2. **main, today, in parallel: the notes pair on all data at 2.0 epochs** (as validated), then public on all 634 rows.
+   About 10.6 h. Needs the current code and `avg5_public_test.json` uploaded to main first.
+3. **Tonight: two upload files.** (a) the three-copy average on all 634 rows; (b) the same file with the rows the input
+   classifier puts in batch A at p ≥ 0.9 replaced by the notes rows. Rules fixed now:
+   - (a) becomes the final LLM unless it scores below 64.68 (66.68 − 2);
+   - routing is kept only if (b) − (a) ≥ +1.0 (about 1.6 standard errors).
+4. **9-11 Nov: package (a).** Export the merged three-copy average on Kaggle, download about 8 GB (needs the user's
+   OK), rebuild the Docker image, run the offline rehearsal, upload Docker submission 1 of 2.
+5. **Only if routing passes, 11-13 Nov:** add the batch classifier and the notes difference adapter (cat LoRA:
+   notes pair − three-copy average) used only on batch-A samples; Kaggle parity run; rehearsal; Docker submission 2.
+   If anything is unsure, submission 1 stands.
+
+**Batch A evidence, in numbers (8 Nov, 06:40 GMT+7, the user asked why batch A is uncertain).** Train file: 1,545
+samples, 397 in batch A; 59 of them are validation, 338 trained the fold copies (all 338 have notes). Only the 59
+validation samples measure the effect; the 338 were learned with their answers, and no inference was run on them.
+Of the 59, 52 score the same in both runs; the +8.17 comes from 7 (6 up, 1 down). Exact sign-flip test on those 7
+(uses the sizes): p = 0.047; the sign test (counts only) p = 0.125. About five slices were looked at before batch A
+stood out. For a real effect: seed-to-seed batch-A swings were −3.6 to +2.0, and the same "no lookup needed" gain
+appears in batch B (+7.14, 7 up / 2 down), which are independent samples. Reading: probably real, size uncertain;
+public batch A (about 152 unseen samples) is the cheapest fair test.
+
+## The user's idea: fix the leaky B/C notes and continue training from the notes checkpoint on B and C (8 Nov, 07:00 GMT+7)
+
+Assessment, from the 40 B/C validation samples the notes made worse (hand-sorted from `why_notes.py` output):
+
+| cause | samples | addressed by fixing the leaky B/C notes? |
+|---|---|---|
+| leaky phrase in the note (hedge "không xác định được thì ask", "chỉ đọc") | 7 (0883, 0953, 1527, 0793, 0833, 1027, 0782) | yes |
+| note fixes the action before the lookup, model acts where the key asks (0780, 0857, 0974, 1164, 1537, 0931, 1689, 1713, 1480) | 9 | no: ordinary "list X, then cancel X" notes; B/C have 502 lookup-first training samples |
+| invented detail copied into an argument (0909, 0935, 0960, 1396, 1549, 1597, 0703, 0905, 1548) | 9 | no |
+| the model's own reasoning error in the note (0439, 0701, 1106, 1341, 1448, 1544, 0921, 1038, 1213, 1292, 1439, 1618, 1746) | 13 | no |
+| other (0717, 0912) | 2 | — |
+
+- 53 of the 102 leaky training notes are batch A (`contacts.search Minh; không xác định được thì ask`), so fixing only
+  B/C leaves the habit taught.
+- Continuing on B and C only would pull the model away from batch A (habits differ by batch); A would have to be mixed
+  back in.
+- `train.py` has no option to start from an existing adapter (would need `--init-adapter`). The n1/n2 checkpoints
+  never saw the 386 validation samples, so the final would still need an all-data notes checkpoint, which does not
+  exist (about 11 h) plus the continued run.
+- A version aimed at the real cause would rewrite every lookup-dependent note (about 800, all batches) as a rule
+  ("một gói khớp thì huỷ, nhiều gói thì hỏi", identical for ask and act samples) and add a checker rule against values
+  absent from the gold arguments. Best case +1 to +2 overall; validation (paired half-width about ±3.9) and public
+  (about ±2.8 for a whole-model swap) cannot confirm that size before 16 Nov.
+- Recommendation: not now; keep the averaged final plus the batch-A public test.
+
+Prepared, not pushed (the push needs the user's go): `scripts/plans/final_soup3.json`, acc3, two all-data E1 copies
+(seeds 2026, 2028, `--max-hours 9.6`), then public on two shards with `--adapter auto:final1/adapter,{out}/s2026/adapter,{out}/s2028/adapter`. Command:
+`python scripts/kg.py --account acc3 push --hours 12 --from-kernel chmchm1201/lifemate-final1 --dataset chmchm1201/lifemate-asr-exp7 --dataset chmchm1201/lifemate-avg5-public final-soup3 jobs -- --plan "$(tr -d '\n' < scripts/plans/final_soup3.json)" --deadline-hours 11.6`.
+
+## Public test of the notes fold pair, with its no-notes twin (8 Nov 2026, 06:51 GMT+7)
+
+The user asked for the public score of the latest model. The notes-folds run only predicted the 386 validation samples,
+so no public file existed. Pushed `chmchm1201/lifemate-notes-pub` (acc3, plan `scripts/plans/notes_public_folds.json`,
+`--hours 3`, about 2 h): on two shards, the notes pair (`auto:n1/adapter,auto:n2/adapter`, `--first-tokens 512`) and
+then the no-notes pair trained on the same 1,159 samples (`auto:e1/adapter,auto:e1s2/adapter`), both with the
+five-copy public transcripts, `--denoise --budget-s 60`.
+
+Three upload files will be built (`scripts/notes/finalize_public.py`, `scripts/notes/route_batch_a.py`):
+- **N**: notes pair, all 634 rows (the score the user asked for);
+- **B**: no-notes pair, all 634 rows (same training data, so N − B is the notes effect on public);
+- **R**: B with the 133 rows the input classifier puts in batch A at P ≥ 0.9 swapped for N's rows (131 of them are
+  batch A by date/city, 2 batch C). R − B measures the notes on batch A only; standard error about 0.6.
+
+Rules fixed before any public score:
+- R − B ≥ +1.0: routing batch A to a notes model is worth packaging; then train the all-data notes pair. Otherwise
+  the notes are closed.
+- N and B are information only; final1 (66.68) stays the reference for the final until the averaged final is scored.
+
+## Worked notes v2: task prompt for a separate Sonnet session (8 Nov 2026, 07:30 GMT+7)
+
+At the user's request, `notes_v2/PROMPT.md` holds the full task for a new session: rewrite the notes as rules, not
+outcomes (kinds K0-K4, branch-blind writer inputs for K1-K3), block invented details, a v2 checker, a leak probe
+(AUC of request+note minus request alone ≤ 0.02 on ask-vs-act and write-vs-read-only, with v1 as the positive
+control), `--notes package-v2`, and a prepared but unpushed `scripts/plans/notes_v2_folds.json`. No training, Kaggle,
+uploads or commits in that session; it logs to `notes_v2/LOG.md` and appends one section here.
+
+## Worked notes v2: stopped by Anthropic's safeguard, notes line closed (8 Nov 2026, 07:55 GMT+7)
+
+Checked the separate Sonnet session's output (its `notes_v2/LOG.md` gives "~09:00" and "~09:20" for steps that file
+times put at 07:34-07:38; the real times are the file times).
+- Built and sound: kinds (`notes_v2_common.py`, `notes_v2/meta.json`), branch-blind inputs (`make_inputs_v2.py`, 110
+  files), `notes_v2/GUIDE.md`, `check_notes_v2.py`, `leak_probe.py`, `v2_carryover.py`, `assemble_v2.py`,
+  `train.py --notes package-v2`; tests 63 pass; v1 files unchanged; no validation id in any `notes_v2/` file.
+- Leak probe positive control: the v1 notes add +0.18 AUC on ask-vs-act (0.82 → 1.00) and +0.19 on
+  write-vs-read-only (0.74 → 0.93). The v1 notes gave the outcome away almost perfectly.
+- Notes: 418 v1 notes carried over (K0 and pass v2), 741 to write; 39 written (pilot 18/20 first pass, then
+  `batch_000_p2`, `batch_001_p0`). The v2 notes read as intended (both branches stated for K1/K2).
+- **Stop:** two of the four writer requests were blocked by Anthropic's safeguard ("Sonnet 5.5's safeguards flagged
+  this message", category reasoning_extraction, request ids req_011CgpXcvb771VCDQK3sTh1f, req_011CgpXduinxd9BnkXR3UBth).
+  The session did not retry or write them by hand.
+- **Decision (Claude's recommendation to the user):** do not retry, reword or hand-write around the safeguard. Close
+  the worked-notes line: no v2 notes, and no v1 notes in the final solution (the v1 notes are the same kind of
+  Claude-written reasoning for training another model). This also drops the batch-A routing idea. The final stays the
+  no-notes E1 recipe, averaged over copies (`scripts/plans/final_soup3.json`, waiting for the user's go).
+
+## Worked notes v2 written by Gemini, not Claude (8 Nov 2026, 08:00-08:55 GMT+7)
+
+After the safeguard stop, the user chose to have the notes written by Gemini with their own paid key (stored in
+`~/.config/gemini/api_key`, outside the repo). Checks before any data was sent: the key lists 61 models and answers on
+`gemini-3.8-flash` (requests to 3.7 Flash and `gemini-flash-latest` are served by 3.8 Flash); it is on the paid tier
+(a call to Gemini 3.1 Pro Preview, which the free tier lacks, succeeded), so prompts are not used to improve Google's
+products; competition rule (description.md, line 257) allows synthetic data made with other services or models during
+development. Prices (paid, standard, until 31 Dec 2026): 3.8 Flash 0.75 USD per 1M input tokens, 3.75 per 1M output
+tokens including thinking.
+
+**Setup.** No Claude-written note is used: Sonnet's 38 v2 notes and the 418 v1 notes that v2 would have carried over
+are left out, and Gemini writes all 1,159. Claude wrote and edited no note text: the runner only joins a note onto one
+line; checker failures go back to Gemini with the checker's messages, or are dropped.
+- Inputs: `scripts/notes/gemini_inputs.py` → `notes_v2/gemini/inputs/` (all 1,159, same records, shuffle and order as
+  `make_inputs_v2.py`; branch-blind for K1-K3; asserted free of validation ids).
+- Runner: `scripts/notes/gemini_notes.py` (write / fix / assemble / cost). System instruction = `notes_v2/GUIDE.md` with
+  its input and output paragraphs reworded for an API call (rules and made-up examples unchanged), JSON-schema output,
+  10 samples per call, model default thinking and temperature, every request checked for validation ids, every call's
+  tokens and cost logged to `notes_v2/gemini/usage.jsonl`, spending cap per command.
+- Pilot (the 20 samples of `notes_v2/inputs/pilot.txt`, the Sonnet pilot): 18/20 first pass (Sonnet 18/20), 20/20 after
+  one fix round, 0.068 USD; read by hand, no outcome leak (K1 ask and act samples carry the same rule; every K2 note has
+  both branches). Gemini notes are shorter (23 words mean, Sonnet 32).
+
+**Full run, 08:12-08:40.** First pass 1,039/1,159 (89.6 %). Fix round 1: 109 of 120 failures fixed. Fix round 2 was
+stopped by the 4.8 USD cap before any call, so 11 notes are dropped (0.95 %; K1 9, K2 1, K0 1; option values or parameters
+the key does not set, a missing first tool, a missing fuel grade ID). Cost **4.825 USD** (pilot 0.068; first pass 3.085,
+116 calls of 13.8k prompt and 3.7k thinking tokens; fixes 1.672, 77 calls of 5.3k prompt and 4.6k thinking tokens).
+The estimate given to the user was about 3.7 USD: the fix calls cost far more per note than assumed.
+
+**Result.** `src/lifemate/notes_v2.jsonl` (`train --notes package-v2`): 1,148 notes (K0 461, K1 305, K2 307, K3 10,
+K4 65), 21.0 words mean (max 37), 37.9 Qwen tokens mean (max 82). No validation id; no branch phrase of the checker in the
+622 K1-K3 notes; "không xác định được" and "chỉ đọc" appear nowhere. Tests 63 pass; v1 files unchanged.
+
+**Leak probe** (`leak_probe.py`, 5×5 repeated CV, AUC of request+history, then plus the note):
+
+| Notes | K1 asks vs acts | K2 writes vs read-only |
+|---|---|---|
+| v1 (Claude, positive control) | 0.825 → 1.000, gain +0.175 | 0.757 → 0.955, gain +0.199 |
+| Gemini v2 | 0.829 → 0.860, gain **+0.030** (se 0.003) | 0.761 → 0.792, gain **+0.031** (se 0.005) |
+
+The bar in `notes_v2/PROMPT.md` was +0.02, so both are 0.01 over it. Post hoc controls (`probe_controls.py`, same
+samples and folds), with outcome-free "notes":
+
+| Note used | K1 gain | K2 gain |
+|---|---|---|
+| Gemini v2 | +0.030 | +0.031 |
+| C1: the writer's input minus request and history | +0.013 | +0.018 |
+| C2: only the calls shown to the writer and must_include | +0.040 | −0.022 |
+| M: Gemini v2 with tool and parameter names masked | +0.031 | +0.032 |
+
+- K1: the outcome-free shown calls add more than the notes (+0.040), so the K1 residual is what the writer was shown
+  (the first read's query, the decision tool), not the outcome. Its top note n-grams are tool and contact names.
+- K2: +0.013 above C1. All 30 read-only K2 notes were read: none states an outcome; each has both branches, and five are
+  read-only by request (both branches only report). "thì thôi" is in 29 of the 30 read-only notes and 134 of 277 write
+  notes: a read-only answer is possible only when the request has a do-nothing branch, and the note makes that branch
+  explicit. Judgement: no outcome leak; the residual is request structure made explicit. The miss of the 0.02 bar is
+  recorded here, not hidden.
+
+**Prepared, not pushed:** `scripts/plans/notes_v2_folds.json` = `notes_folds.json` with `--notes package-v2` in both
+trainings, outputs `m1`, `m2`, `notes2_eval`, and the optional control step removed (it needed `lifemate-soup-llm`), so
+it needs only `auto:medium_train.json` and `auto:avg5_train.json`. A first sed left the second training (`--seed 2027`)
+on `--notes package` (v1); caught by the plan check and fixed.
+
+Account: acc2 (29.3 GPU h left) has `dangvudinh/lifemate-asr-exp7` (`medium_train.json`, same size as acc3's) and lacks
+the five-copy validation transcripts; `outputs/asr-avg5/avg5_train.json` (608,779 bytes, the size of acc3's file) would
+be uploaded as `dangvudinh/lifemate-avg5-transcripts`. acc3 (20.2 h) stays for the averaged final, which needs the
+final1 kernel output there; acc3 cannot hold both runs. Commands (need the user's go):
+1. `python scripts/kg.py --account acc2 upload lifemate-avg5-transcripts outputs/asr-avg5/avg5_train.json -m "five-copy averaged train transcripts"`
+2. `python scripts/kg.py --account acc2 code -m "notes v2 by Gemini, --notes package-v2"`
+3. `python scripts/kg.py --account acc2 push --hours 11.5 --dataset dangvudinh/lifemate-asr-exp7 --dataset dangvudinh/lifemate-avg5-transcripts notes2-folds jobs -- --plan "$(tr -d '\n' < scripts/plans/notes_v2_folds.json)" --deadline-hours 11.2`
+
+**Decision rule, fixed before the run:** the v2 notes pair (m1+m2) against the no-notes pair on the 386 validation
+samples (0008, 66.71, paired). The notes go on to an all-data notes pair for the final (about 11 h) only if the gain is
+at least +1.0 overall and neither half (random 202, apps 184) is lower by more than 1.0. Otherwise the notes line closes.
+
+## Public files of the notes-pub run (8 Nov 2026, 08:50 GMT+7)
+
+`chmchm1201/lifemate-notes-pub` finished (four infer steps, exit 0; notes pair 61 and 64 min, no-notes pair 45 and 48
+min). Built with `finalize_public.py` and `route_batch_a.py`, 634 rows each, format as final1:
+- **B** `outputs/notes-pub/public_base.jsonl`: no-notes fold pair; 339 rows with final1's calls; 8.8 s mean, 29.6 s max.
+- **N** `outputs/notes-pub/public_notes.jsonl`: v1-notes fold pair; 297 rows with final1's calls; 11.0 s mean, 36.1 s
+  max (one row over 30 s on the T4).
+- **R** `outputs/notes-pub/public_routed.jsonl`: B with the 133 rows at P(batch A) ≥ 0.9 taken from N (131 A, 2 C);
+  45 of them have different calls.
+N and R come from the v1-notes model (Claude-written notes): information only, never part of the final. R − B tells
+whether notes help batch A on public, evidence for the v2 decision; the earlier rule (R − B ≥ +1.0) now applies to a
+possible batch-A use of v2 notes, not of v1.
+
+## Public scores of B and R: batch-A routing fails; recommendation to close the notes line (8 Nov 2026, 08:55 GMT+7)
+
+The user uploaded two of the three notes-pub files (portal, 8 Nov 08:51):
+
+| File | What it is | Public |
+|---|---|---|
+| B `public_base.jsonl` | no-notes fold pair e1+e1s2, five-copy speech (the 0008 setup) | **65.07** |
+| R `public_routed.jsonl` | B with the 133 rows at P(batch A) ≥ 0.9 from the v1-notes pair | **63.79** |
+| final1 (6 Nov, for reference) | one all-data copy, five-copy speech | 66.68 |
+
+- **R − B = −1.28.** Rule fixed before the scores (section "Public test of the notes fold pair", 06:51): R − B ≥ +1.0
+  to package batch-A routing. Fails by 2.28 points.
+- R and B differ only on the 45 swapped rows whose calls differ (29 of them end in a different state). −1.28 points × 634
+  rows / 100 = about −8.1 row scores: on those 45 rows the notes model lost about 8 samples' worth, net. The standard
+  error of R − B was put at about 0.6, so this is about 2 standard errors below zero, not just bad luck against a real
+  gain.
+- What the notes model did differently on those 45 rows: same tools with other arguments 17, more calls 11, asks where B
+  acts or reads 7, acts where B asks 5, other tools 4, fewer calls 1.
+- Validation had batch A +8.17 from a handful of changed samples (sign test p 0.125, exact sign-flip p 0.047). Public,
+  with 45 changed rows, shows the opposite. The batch-A gain did not carry over; the most likely reading is luck on a
+  small validation slice.
+- B is 0008's public counterpart: holdout 66.71 → public 65.07. final1 (66.68) beats it by 1.61 with one copy trained on
+  all 1,545 samples against two copies trained on 1,159: more data counts on public. The planned final (averaged
+  all-data copies) is unaffected.
+- Ledger: `lb 0008_harm-check5-avg5asr 65.07`; `0010_notes-route-a` (LB-only) 63.79.
+
+**Consequence for the Gemini v2 notes.** Their case was to keep the help v1 seemed to give (explicit requests, batch A)
+and remove the leaks that hurt lookups (batch C). Public now says the batch-A help is not there. Batch A is mostly
+kind K0, whose v2 notes are the same shape as v1 (418 of 462 v1 K0 notes already passed the v2 checker), so a v2 model
+would most likely lose there too, and the leak fix can at best bring B and C back to the no-notes level. Expected gain
+of v2 about zero or below, against 9.5 GPU hours for validation plus about 11 for an all-data pair before 16 Nov.
+**Recommendation (Claude): do not push the v2 validation; close the notes line (v1 and v2).** `src/lifemate/notes_v2.jsonl`,
+the inputs, scripts and plan stay in the repo as a record; nothing in the final uses notes. The GPU hours go to the
+averaged final (`scripts/plans/final_soup3.json`, acc3), still waiting for the user's go.
+
+## Gemini v2 notes: the last 11 fixed, none dropped (8 Nov 2026, GMT+7)
+
+- User's go: spend up to the 80k VND left on the Gemini key to fix the 11 dropped notes.
+- Fix round 3 (`gemini_notes.py fix ... --rounds 4 --budget-usd 6.8`, 10 calls): 0 of 11 passed, 0.377 USD (about 10k VND);
+  total Gemini spend 5.20 USD (logged prices; Google billing has the exact charge).
+- Cause: the checker contradicted itself, not Gemini. A word the key requires was also flagged as an invented detail when it
+  is a parameter or option value of another named tool: `phone` (decision parameter of ewallet.topup_mobile, also an option of
+  bill_payment.list_bills; 4 samples), `contact_id` of phone.call, `program` of loyalty.get_points (3), `volume` (asked
+  parameter, also an option of tv.control's action; 1), and `ron95` when the request says "RON 95" with a space (3).
+- Checker fix (`check_notes_v2.py` R2): a parameter name or option value that the key itself sets (any shown call's
+  parameter, the decision parameter, an asked parameter, or a value of a shown call) is not an invented detail; option values
+  are also matched against the request with spaces and case removed. Tests 63 passed.
+- Re-assembled: 1,159 of 1,159 samples have a passing Gemini note (0 dropped), 1,065 first pass, 21.0 words mean.
+  Only the 11 notes are new; no other note changed. No note text was written or edited by Claude.
+- The notes line stays closed (public R − B = −1.28, section above); this only completes the record.
+
+## Independent read-through of the v2 notes: NOT READY (8 Nov 2026, GMT+7)
+
+An Opus reviewer read all 1,159 notes by hand (no code) against GUIDE.md and checked 9 against the full gold. Verdict:
+not ready. No outcome leaks found, dates and numbers correct, but an estimated 6-8 % of notes (about 70-90) contradict gold
+or leave out calls, plus 5-10 % with minor gaps:
+- the "cut at the first read" rule ties the K1 rule to a read of another sub-task (0412, 0041, 0110, 0145: bill list then
+  "khớp đúng một thì topup", gold does contacts.search, topup, contacts.search, transfer; food orders 0150, 0257 ...);
+- calls after the decision tool dropped (0144 drops smart_home.climate_set 26; get_menu without place_order; transfers
+  without banking.list_beneficiaries);
+- invented branches (0002 "mưa thì thôi, không mưa thì thôi").
+Claude confirmed 0412, 0144 and 0002 against gold. 4 of the 11 notes added today are among the wrong ones: the checker
+fix let them pass, but the notes had real faults the checker never tested for.
+Decision: not trained on; the notes line stays closed. Fixing would need a new input cut, a "every gold write tool named"
+check, regeneration and a 9.5 GPU-hour validation, for an expected public gain near zero.
+
+## Gemini v2 notes, second pass over 186 notes after the review (8 Nov 2026, GMT+7)
+
+- User's go: fix the notes with Gemini, 69k VND left on the key; cap set at 7.5 USD total (at most 2.3 USD new).
+- Checker (`check_notes_v2.py`, branch-blind notes): every tool the key calls must be named (an ask counts as the tool it
+  asks for); "thì thôi, không ... thì thôi" rejected. 186 notes failed (184 missing a tool, 2 both-thôi): top missing
+  banking.list_beneficiaries 40, contacts.search 38, banking.get_balance 19, food_delivery.place_order 18.
+- Inputs (`scripts/notes/redo_v2.py` → `notes_v2/gemini/inputs_r2/`): the v2 block plus every installed tool with its
+  description. The key's later calls are still hidden: K1 answers that ask stop early (25 % have other calls after the cut
+  against 55 % when acting), so a full tool list would tell the branch; the installed list is the same either way.
+  The redo instruction (`REDO_LEAD` in gemini_notes.py) asks for every sub-task, the lookups that supply IDs, and each
+  K1 rule tied to the lookup that finds that item. Assembly: redo notes (`gm_batch_NNN_r2*`) replace the old ones.
+- Result: 149/186 first pass, 36 fixed in round 1, 1 in round 2; 1,159/1,159 notes pass, 0 dropped; mean 22.1 words
+  (redo notes about 31), max 51 words / 97 tokens. Cost 1.39 USD (about 36k VND); total Gemini 6.59 USD.
+- Leak probe: K1 ask-vs-act gain +0.034 (before +0.034), K2 write-vs-read-only +0.035 (before +0.031). Unchanged.
+- No note text written or edited by Claude. Next: a second independent hand review (Opus).
+
+## Second independent review: NOT READY but close; 56 template notes dropped (8 Nov 2026, GMT+7)
+
+Opus hand review (no code; read ~1,000 notes, 24 against full gold, so counts are indicative): no outcome leaks; missing
+sub-tasks mostly fixed (climate_set, place_order, topup+transfer chains); untouched explicit notes 11/11 correct against
+gold. Serious errors about 5-7 %, now concentrated in templates:
+- food head count "trừ 1 / trừ mình": the chat's member list already excludes the user (gold quantity = member count;
+  Claude confirmed train_0092);
+- "; rồi ..." after the sys.ask_missing_info branch (Claude confirmed train_0275);
+- K1 rule tied to banking.get_balance / from_account_id (confirmed train_0012); savings branch without list_beneficiaries;
+- invented conditions or wrong order: 0002 (confirmed), 0136, 0412, 0418, 0543, 0805, 1580, 0062, 0177 and others named.
+Action (no money): `notes_v2/gemini/checks/review2_drop.json` lists 56 samples (these patterns by regex plus every id the
+review named); `assemble` drops them, so they train without a note. Package: 1,103 notes, 56 dropped (4.8 %),
+mean 21.6 words. The reviewer would call the file "ready with caveats" after this, and expects a training effect between
+−1 and +0.5 public points; the notes line stays closed unless the user decides to test it.
+
+## Full hand review of every note (six Opus readers, no code): 48 more dropped, 1,055 notes left (8 Nov 2026, GMT+7)
+
+Review file: each kept note beside its request, last 6 history turns, and the gold calls with (cut) results, split into
+six parts of ~184 (scratchpad `review/part1-6.md`). Each reader read every sample of its part.
+
+| part | read | good | minor | bad | unclear |
+|---|---|---|---|---|---|
+| 1 | 184 | 170 | 6 | 6 | 2 |
+| 2 | 184 | 162 | 10 | 10 | 2 |
+| 3 | 184 | 165 | 9 | 8 | 2 |
+| 4 | 184 | 167 | 8 | 8 | 1 |
+| 5 | 184 | 168 | 4 | 6 | 6 |
+| 6 | 183 | 166 | 8 | 8 | 1 |
+| all | 1,103 | 998 (90.5 %) | 45 | 46 (4.2 %) | 14 |
+
+- No outcome leaks found by any reader.
+- Bad-note patterns: a second lookup inside a K2 branch with no one-match-or-ask rule where gold asks (0205, 0282, 0328,
+  0065, 0172); invented "có thì …, không thì thôi" (0476, 0277, 0292, 0450, 0466, 1721, 0315, 0696); independent calls
+  in another order (0409, 0072, 0143, 0173, 0289, 1124, 1306, 1395, 1166); a step after the ask branch (1447, 1146,
+  1244); writes where gold asks for a second missing value (0936, 1123, 1347, 1476); a wrong phone number (0474).
+- Unclear: 12 of 14 cite facts from turns cut from the review file; Claude checked the full history and they are there.
+  Dropped: train_1552 (16:00 not in the history) and train_0329 (fan branch, no history).
+- All 46 bad + 2 unclear added to `notes_v2/gemini/checks/review2_drop.json` (104 ids in total with review 2);
+  results in `review3_bad.json`. Package: 1,055 notes, 104 samples without a note (9.0 %). Tests 63 passed.
+- Checker flake: the v1 arithmetic check depends on PYTHONHASHSEED (first-pass count 1,037-1,039 across seeds); one run
+  dropped train_1400, whose sum is correct. Seeds 0, 1, 2 all give 1,055 notes; the package is from such a run.
+
+## How to train on the v2 notes: research and recommendation (8 Nov 2026, GMT+7)
+
+The user asked for the best training method for the 1,055 reviewed notes, from web research and `eda.md`.
+
+Research:
+- Distilling step-by-step (Hsieh et al., ACL Findings 2023, Table 2, T5-220M, full data): rationale + label as ONE
+  output sequence (our v1 format: note, then calls) vs standard finetuning: e-SNLI 88.88/88.38, ANLI 43.50/43.58,
+  CQA 61.37/62.19, SVAMP 63.00/62.63, sometimes worse. Rationale as a SEPARATE task with a task prefix (multi-task,
+  L = L_label + λ L_rationale), no rationale at test time: 89.51 / 49.58 / 63.29 / 65.50, better on all four.
+- Post-Semantic-Thinking (arXiv 2404.09170): with the rationale before the answer, rationale errors carry into the answer.
+  Our v1 check agrees: 31 of the 40 validation samples v1 made worse were test-time note effects (plan fixed before the
+  lookup 9, invented detail copied into an argument 9, the model's own note error 13).
+- Short reasoning suits small models (Li et al. 2025, "Small Models Struggle to Learn from Strong Reasoners"; arXiv
+  2604.02155, 8-16 reasoning tokens best for a 1.5B model on BFCL, prompting only). The v2 notes average 21 words.
+- Ask/act decisions: preference training (When2Call, NAACL 2025, RPO) and rule-reward RL (Tool-N1, ICLR 2026) are
+  the strongest levers, but they need new training code and far more GPU than can be validated by 16 Nov.
+
+Recommendation: notes as a training-only side task (distilling step-by-step), not as test-time text. Main examples
+unchanged (E1 recipe, 2 epochs); each noted sample adds one example with a plan-mode tag in the system prompt whose
+target is the think block (restated request + note) and nothing after it, used once per run. Test-time prompts and the
+Docker package are unchanged. Cost: about 1-2 h of code and tests; one fold pair on main (idle GPU), about 9-9.5 h
+training (+264 steps of side task over 858) + 45 min validation. Expected 0 to +2 points; the validation half-width is
+about ±3.9, so a real +1 cannot be confirmed (P(pass a +1.0 bar | no effect) ≈ 0.31, | −1 effect ≈ 0.16).
+Decision rule, fixed now: into the final only if validation ≥ 67.71 (+1.0 over 0008), neither half lower by more than
+1.0, and no note written in normal mode. All-data copies with the side task need about 11-12 h, so the side
+examples would be trimmed to fit the 12 h session. Waiting for the user's go; the averaged final on acc3 is
+independent and should go first.
+
+## Notes side task and faster decoding: code, checks, runs (8 Nov 2026, 13:30 GMT+7)
+
+The user said go: add the side task, push its validation run on main and the averaged final on acc3, verify the work,
+and speed up training and inference where possible.
+
+**Side task (`train --notes-aux package-v2`), distilling step-by-step.** Each of the 1,055 noted samples adds one
+plan-only example, used once per run (half in each epoch); the main conversations are encoded exactly as without it.
+- `prompts.encode_plan_example`: the sample's own prompt with `PLAN_TAG` ("[Chỉ viết ghi chú kế hoạch]") after the
+  latest request, the think block opens, the restated request follows without loss, and the loss falls on the note
+  only. Nothing follows the note: no `</think>`, no call, no end of turn, so the model never learns to stop after
+  thinking. Change from the plan above: the tag sits after the request rather than in the system prompt (the most local
+  signal, and the system prompt stays exactly the test-time one).
+- Same transcripts as the main conversations (noisy, exp7), no name masking (the note names real tools), history calls
+  without labels, tool-drop 0.5 like the main conversations except for apps the note names (`note_apps`).
+- `schedule.side_by_epoch` / `epoch_order` / `planned_steps`: side examples in exactly one epoch each, their own random
+  streams (seed + 11, + 13), steps = ceil((main × epochs + side) / 4). Without the option all three give the old values.
+- Checks: 72 tests pass (9 new in `tests/test_plan_aux.py`, one with the real tokenizer on 53 real notes: the trained
+  tokens are exactly the note, the tag appears once, every app the note names is in the tool list, no validation id).
+  CPU run of `train.main` on a tiny random Qwen3.5 with the real data and the full E1 recipe: with and without the
+  option, the 1,723 main encodings are identical; 1,052 side examples (3 over 3,700 tokens), mean 1,790 tokens
+  against 1,804 for the main conversations, so +30 % tokens: 1,121 planned steps against 858, about 9.45 h on a T4.
+
+**Keep-or-drop rule (fixed in the section above, restated before any result).** Into the final only if the fold pair
+scores at least 67.71 on the 386 validation samples (+1.0 over 0008), neither half (random, held-out apps) is lower by
+more than 1.0, and no note is written in normal mode. `scripts/notes/compare_aux.py` applies it; "note in normal mode" =
+the first think block holds a second line or a catalog tool name (calibrated: 0 in 0008, 385 of 386 in the v1 notes run).
+
+**Faster decoding (`infer --lookup N`, off by default).** Prompt lookup: the tokens that followed the latest earlier
+occurrence of the last 1-3 tokens are checked in one forward pass; greedy tokens are kept up to the first mismatch,
+plus the model's own token there. The linear-attention layers keep a running state that cannot be cut back, so
+`snapshot_cache`/`restore_cache` copy it (24 layers, about 48 MB) before a pass with a guess and put it back when part
+of the guess is rejected; the attention caches are cropped and the kept tokens are fed again with the next pass.
+The guess only decides how many tokens one pass checks, never which token is chosen. CPU tests on a tiny random
+Qwen3.5 (`tests/test_lookup.py`, 4 tests): same tokens as the one-token loop over three turns on one cache, with
+natural guesses (576 tokens in 343 passes, 233 guessed tokens kept, 38 rollbacks) and with deliberately corrupted
+guesses; stop token and token limits kept. On a T4 in fp16 a pass over several tokens can round differently from
+one-token steps, so it is measured before use. Rule, fixed now: `--lookup` goes into later runs and the package only if
+the 193 samples of shard 0 give identical calls (up to 3 differing samples whose summed score is not lower) and the
+mean seconds per sample fall by at least 15 %.
+
+**Training speed.** No safe gain found: flash-linear-attention measured 8 % slower on the T4 (earlier), batch 1 has no
+padding to remove, gradient checkpointing is needed for 3,700-token conversations in 15 GB, and the loss already runs
+only on labelled positions.
+
+**Runs.**
+- `chmchm1201/lifemate-final-soup3` (acc3) pushed 13:17 GMT+7, plan `final_soup3.json` unchanged (two all-data copies,
+  seeds 2026/2028, then public with the three-copy soup). Code uploaded first; the options it does not use are off.
+- `chmchm1201/lifemate-lookup-check` (acc3) pushed 13:24 GMT+7, plan `lookup_check.json`: the 0008 pair (e1, e1s2) on
+  validation shard 0 (193 samples), GPU0 plain, GPU1 `--lookup 10`, same machine. The plain side must also reproduce
+  `harm-check5` shard 0 (drift check).
+- `tranbadat/lifemate-asr-text` (main, new): `medium_train.json` and `avg5_train.json`, byte sizes equal to acc3's copies.
+
+### Results so far (8 Nov 2026, 14:05 GMT+7)
+
+**Correction to the section above.** The first CPU smoke test was stopped by its own 50-minute command time limit at
+step 840 of 1,121 (past the epoch boundary, no errors), before its final checks ran; the "main encodings identical"
+line above had been written from matching counts only. Re-run at 13:58 with the same real training loop and the
+gradient step replaced by a recorder (`scratchpad/e2e/run_e2e_fast.py`); every check now asserted and passed:
+the 1,723 main encodings are identical with and without `--notes-aux`; all 1,716 main conversations were used exactly
+twice and 1,052 side examples exactly once (3 too long, never used); 1,121 steps = planned; loss on the note only.
+
+**Lookup check** (`chmchm1201/lifemate-lookup-check`, both T4s, 33.3 and 22.6 min; `scripts/lookup_compare.py`):
+on validation shard 0 (193 samples), e1+e1s2 pair:
+- plain run = `harm-check5` shard 0 on all 193 samples (no drift);
+- mean seconds per sample 8.92 → 5.58 (−37.4 %), slowest 20.54 → 12.08 s; score 63.48 both;
+- calls differ on 3 samples, all free-text near-ties in fp16 (restated request "khăn băng tam giác" vs
+  "khăn băng, tam giác", "dùm" vs "giùm"; an e-mail body "Từ tháng sau" vs "Từ tháng 11/2026"), same scores;
+- 7,550 passes for 19,144 tokens (2.54 tokens per pass), 11,594 of 58,486 guessed tokens kept, 5,547 rollbacks.
+- **Decision (rule fixed above): USE `--lookup 10`** in later inference runs and in the package command
+  (`solve --lookup 10`); the two running jobs keep the plain decoder (the final's public file and the side-task
+  validation stay comparable with earlier runs).
+
+**Side-task fold pair** `tranbadat/lifemate-notes-aux` (main) pushed 14:01 GMT+7, plan `notes_aux_folds.json`
+(`--max-hours 10.0`, `--deadline-hours 11.6`, 12 h), code uploaded to main first. Expected: training ~9.5 h, validation
+~40 min, done about 00:30-01:00 GMT+7. Then `python scripts/kg.py --account main collect notes-aux` and
+`python scripts/notes/compare_aux.py outputs/notes-aux/aux_eval outputs/harm-check5/avg5_eval`.
+
+### Averaged final finished (8 Nov 2026, 23:50 GMT+7)
+
+`chmchm1201/lifemate-final-soup3` (acc3) COMPLETE at 23:45 GMT+7: both trainings exit 0 (s2026 and s2028, 1,051 steps,
+2.0 epochs, 2,102 conversations, no side examples, ~570 min, peak 13.0 GB), public inference with the three-copy soup
+(final1 + s2026 + s2028, avg5 speech, plain decoder) exit 0, ~50 min per shard, mean 9.15 s per sample, slowest 41.7 s,
+no errors. Merged file `outputs/final-soup3/submission_final_soup3.jsonl` (also `public_soup3/submission.jsonl`):
+634 rows, 634 unique ids = final1's id set, in final1's order; 396 rows identical to final1's public file, 38 empty
+call lists (final1 also 38). No validation score (all-data models); the public score after the user's upload decides
+it against final1 (66.68). Adapters stay on Kaggle in the kernel output (s2026/adapter, s2028/adapter).
+
+### Side-task fold pair: KEEP (9 Nov 2026, 00:50 GMT+7)
+
+`tranbadat/lifemate-notes-aux` COMPLETE 00:35 GMT+7. m1 (seed 2026) and m2 (seed 2027): 1,121 steps, 1,716 main
+conversations used twice, 1,052 side examples once, 553 / 591 min, peak 13.0 GB; validation with the m1+m2 soup (avg5
+speech, plain decoder), 28-29 min per shard, all exit 0.
+
+`scripts/notes/compare_aux.py outputs/notes-aux/aux_eval outputs/harm-check5/avg5_eval` (decision in
+`outputs/notes-aux/decision.json`):
+- overall 71.57 vs 66.71: **+4.85** (paired bootstrap 95 % CI +1.43..+8.32), 44 wins / 29 losses;
+- batch A +9.19, B +4.99, C +3.42; random half +6.02, held-out-app half +3.57;
+- notes written in normal mode: 0 (baseline 0); mean 8.43 s per sample (baseline 9.59), slowest 20.2 s (40.8);
+- rule: all four parts pass, **KEEP**.
+
+Leak checks before trusting the jump: none of the 1,055 notes is for a validation sample (train.py also refuses that);
+the 535 note input/output files under `notes_v2/` hold only the 1,159 training-pool ids, none of the 386 validation
+ids; the 14 notes naming a held-out app (door_lock, fitness, ...) all belong to samples that use that app themselves,
+and the main training data has 47-74 such samples per held-out app anyway. Seeds differ from 0008's pair, but the
+notes v1 pair with the same setup landed at 66.01 (-0.70), so seed noise of this size is about ±1, not +5.
+Ledger: 0012_notes-aux (parent 0008), 0011_final-soup3 (LB-only, awaiting the public score).
+
+### Public run of the side-task pair (9 Nov 2026, 05:05 GMT+7)
+
+`tranbadat/lifemate-public-aux` (main) pushed, plan `scripts/plans/public_aux.json`: public test with the m1+m2 soup
+(attached from `tranbadat/lifemate-notes-aux`), avg5 speech, `--denoise --lookup 10`, two shards, 1.5 h limit.
+`tranbadat/lifemate-asr-text` versioned first with `avg5_public_test.json` (same bytes as acc3's copy). Then collect,
+merge, check 634 rows; the user uploads it. Compare with final1 public 66.68 and the 0008 pair's public 65.07.
+- **final-soup3 public score: 69.00** (user upload, 9 Nov 2026), +2.32 over final1 (66.68): averaging three all-data
+  copies helps on public as two did on validation (0007, +2.40). Current best public file:
+  `outputs/final-soup3/submission_final_soup3.jsonl`.
+- `lifemate-public-aux` COMPLETE 05:38 GMT+7 (30-31 min per shard, exit 0): 634 rows, same ids as final-soup3,
+  374 rows identical to it, 37 empty call lists, no errors, mean 5.40 s per sample (lookup on), slowest 14.9 s,
+  no note in any first think block. File for the user: `outputs/public-aux/submission_public_aux.jsonl`.
+- **m1+m2 public score: 67.61** (user upload): +2.54 over the 0008 pair's 65.07 (same 75 % data), about half the
+  validation gain (+4.85); below final-soup3 (69.00, all data, three copies). Ledger 0013.
+
+### Without retraining: what the papers say, and a weight-arithmetic candidate (9 Nov 2026)
+
+Question (user): can the side task be added to the saved all-data copies instead of retraining them?
+- Continued training from a saved model, with the old data replayed and the learning rate re-warmed and re-decayed,
+  matched full retraining at a fraction of the compute (Ibrahim et al. 2024, up to 10B); learning skills one after
+  another forgets unless some earlier data is mixed back in (Dong et al., ACL 2024, DMT; Scialom et al. 2022, 1 %
+  rehearsal); LoRA forgets less than full fine-tuning (Biderman et al. 2024); warm-started networks can generalise
+  worse than fresh ones (Ash & Adams 2020). No source adds a side task after training; distilling step-by-step trains
+  it jointly from the start. Verdict: continuing can come close to retraining, not beat it; it would need a check.
+- Weight arithmetic needs no training: task analogies (Ilharco et al., ICLR 2023) add (B - A) to C; on sentiment with
+  T5 the analogy beat the auxiliary model in all 6 cases and closed 20-79 % (median ~55 %) of the gap to a model
+  trained on the target (Table 4). LoRA modules compose the same way (Zhang et al., NeurIPS 2023). The AIMO-2 Kaggle
+  winner merged two differently trained checkpoints linearly (0.3 CoT + 0.7 TIR): maj@16 69.1 vs 66.8 / 62.9 alone.
+- Candidate "analogy": final1, s2026, s2028 at +1/3 each, m1 and m2 at +1/2, e1 and e1s2 at -1/2 (seeds pair up:
+  e1/m1 2026, e1s2/m2 2027; same 75 % data and recipe, only the side task differs). The soup code already merges exact
+  deltas (PEFT "cat"); checked on a tiny Qwen3.5 that "cat" with negative weights gives the exact weighted sum of the
+  deltas (worst relative error 5e-7, scratchpad arith/check_cat.py). Expected public ~70.3 (69.0 + ~55 % of +2.54);
+  public differences under ~2.5 points can be luck. Proposed rule: >= 70.0 use it; below, fall back to the
+  continued-training check on e1/e1s2, full retraining last. Waiting for the user's go (the m1/m2 adapters, 2 x 244 MB,
+  must be copied from main to acc3, where the other five are).
+- **Go given (user, 9 Nov).** Code: `--adapter-weights` for `infer` and `--llm-weights` for `export_models` (one weight
+  per adapter, fractions and negatives allowed; `merge_mean` takes the weights, the mean stays the default); tests
+  `tests/test_adapter_weights.py` (exact weighted sum with negative weights, plain mean unchanged, a single scaled
+  adapter, weight parsing), full suite 80 passed. All seven adapters share r=32, alpha=32, targets and base.
+  m1/m2 adapters downloaded from `tranbadat/lifemate-notes-aux` (243,848,336 bytes each, 200 A + 200 B fp32 tensors,
+  configs identical to the earlier collect) and uploaded to the private dataset `chmchm1201/lifemate-aux-adapters`;
+  code versioned on acc3. `chmchm1201/lifemate-public-arith` (acc3) pushed, plan `scripts/plans/public_arith.json`:
+  final1, s2026, s2028 at +1/3, m1, m2 at +1/2, e1, e1s2 at -1/2; avg5 speech, `--denoise --lookup 10`, two shards.
+  Rule (fixed above): public >= 70.0 use it, no retraining; below, the continued-training check next.
+- `lifemate-public-arith` COMPLETE (31-32 min per shard, exit 0). Log: all seven adapters resolved to the intended
+  folders; merge weights +1/3 x3, +1/2 x2, -1/2 x2, sum 1.0, on both GPUs. File
+  `outputs/public-arith/submission_public_arith.jsonl`: 634 rows, final-soup3's ids and order; 361 rows identical to
+  final-soup3, 366 to m1+m2, 213 to neither; mean 5.22 s per sample, slowest 13.9 s, no errors, no note in any first
+  think block, no unknown tool names; 2.34 calls per row (final-soup3 2.43, m1+m2 2.35).
+  **Defect seen in neither parent:** 17 malformed tool calls in 9 rows (final-soup3 0, m1+m2 0), all the same slip:
+  `sys.ask_missing_info` written with `tool_name`/`params` at the top level instead of inside `arguments` (in 5 rows
+  with `name` in place of `tool_name`); the agent's repair turns (24, vs 5 and 7) repeat it, so those asks are lost
+  (44 empty rows vs 38 / 37). Worst case cost about 9/634 = 1.4 points. A few rows also end with "Xong." without the
+  call both parents made (e.g. public_0674 parking.end_session). Likely cause: the analogy steps outside the region
+  the trained copies span (negative weights), which a plain soup never does.
+  Rule unchanged (>= 70.0 use it); added before the score: between 68.6 and 70.0 the 9 lost asks could explain the
+  shortfall, so a version with a parser fix for this one slip would be run once before moving on.
+- **public-arith public score: 65.06** (user upload): -3.94 vs final-soup3 (69.00), below m1+m2 (67.61) and final1
+  (66.68). Far below the 68.6 bar: weight arithmetic is DROPPED. The 9 lost asks explain at most 1.4 points; the rest
+  is broader damage (213 rows differ from both parents). Lesson: with our LoRA copies, a side-task "difference"
+  between two runs is not a clean direction (it carries each run's own quirks); stepping outside the copies with
+  negative weights hurts, while plain averages of same-recipe copies (all weights positive) keep helping. The papers'
+  analogies (Ilharco 2023) did not carry over here; my estimate (~70.3) was wrong.
+
+### Frozen three-copy soup plus one new adapter with the side task: research, not run (9 Nov 2026, 11:30 GMT+7)
+
+Question (user): freeze the soup of the three all-data copies (final1, s2026, s2028), add one new LoRA and train only
+that on the main data plus the side task, instead of retraining four copies.
+
+How it would run here: merge the three adapters into the fp16 base at +1/3 each (`merge_mean`, as `export_models`
+does), add a fresh r=32 LoRA (B = 0, so step 0 is exactly final-soup3) and train it with the m1/m2 recipe; inference
+`--adapter final1,s2026,s2028,new --adapter-weights 1/3,1/3,1/3,1` reproduces it exactly, all weights positive. About
+1-1.5 h of code (`train --init-adapters/--init-weights`) and tests.
+
+What the papers show:
+- Chain of LoRA (COLA; Xia, Qin & Hazan 2024, arXiv 2401.04151) is the closest method: tune a LoRA, merge it, start a
+  fresh one. Every link trains on the same task data; mean gain about +1.5 points over plain LoRA at the same 5-epoch
+  budget (OPT-1.3B on 7 tasks, Llama-2-7B on 5, 1,000 training examples each), many gains inside the seed spread, and
+  the authors call the results preliminary. No link adds a different or auxiliary objective.
+- Average-then-continue schemes (Fusing finetuned models, Choshen et al. 2022; ColD Fusion, Don-Yehiya et al., ACL
+  2023; WARP, Ramé et al. 2024): an average is a good starting point, but every round trains SEVERAL copies from it
+  and averages them again; none stops at one continued copy. SWA (Izmailov et al., UAI 2018): single runs settle at
+  the edge of the good region and averaging reaches its centre, so one new run from the soup gives back part of the
+  averaging gain (here +2.32 public for three copies vs one; ~21 % of samples change between two runs of a recipe).
+- Continual learning with LoRA (SLAO "Merge before Forget", arXiv 2512.23017; IBM, arXiv 2410.14753): a merged adapter
+  plus a new one, with replay, keeps the old skills; joint training and sequential training with replay are both
+  effective when the old data is available. These measure retention, not a side-task gain added on top.
+- Order of an auxiliary task: no paper found that adds one after the main training. Joint vs sequential results are
+  mixed (Weller, Seppi & Gardner, ACL 2022: multi-task better when the target set is smaller than the supporting set,
+  intermediate training otherwise; Lindsey & Lippl 2023: the two orders learn different features). Distilling
+  step-by-step, the source of our +4.85, trains the rationale task jointly from the start.
+- Warm start (Ash & Adams, NeurIPS 2020): further training on data the network has already fitted generalises worse
+  than a fresh start, and the gap grows with the share of data seen in the first phase (here 100 %, two epochs).
+
+Cost and detectability here:
+- One all-data copy with the side task: (2,102 x 2 + 1,052) / 4 = 1,314 steps x 0.49-0.54 min = 10.8-11.9 h on one
+  T4, the same wall time as the four-copy retrain (four T4s at once). It saves ~12 GPU-h, not time, and GPU-h are not
+  short (acc2 29.3, main 19, acc3 8 h; reset Sat 14 Nov 07:00 GMT+7). Faster only with a shorter run (one main pass
+  + side, 789 steps, ~6.5-7 h), which is a second untested change; the code adds 1-1.5 h before any push.
+- The all-data version has no validation (it saw the 386); public differences under ~2.5 points can be luck. A
+  proper check needs a 75 % twin (e1+e1s2 frozen + new LoRA, vs m1+m2 71.57), another ~6-10 h on a second GPU; at
+  ±3.5-3.9 points it catches a clear failure but cannot tell "matches" from "2 points worse". Done properly (twin
+  plus two averaged new copies) it costs about what the retrain costs.
+- Our only other shortcut to the side task (weight arithmetic) lost 3.94 public points.
+
+Verdict: NOT RUN. Expected gain against the four-copy retrain zero or negative, no time saved, weak detectability.
+Recommendation unchanged: four all-data side-task copies (seeds 2026-2029, m1/m2 recipe) on acc2, then one public
+run averaging them; final-soup3 (69.00) stays the fallback. Pushed by about 12:00 GMT+7, the file is ready about
+00:30 GMT+7 on 10 Nov.
+
+### Four all-data side-task copies pushed on acc2 (9 Nov 2026, 11:32 GMT+7)
+
+The user said go ("do full training as your idea"). Recipe = m1/m2 (`notes_aux_folds.json`) without `--holdout-file`,
+all 2,102 conversations, `--notes-aux package-v2` (1,052 side examples), `--max-hours 11.2` (planned 1,314 steps at
+0.49-0.54 min = 10.8-11.9 h; if the cap comes first the learning rate still reaches zero at it), seeds 2026-2029.
+Plans `scripts/plans/aux_full_a.json` (s2026 GPU0, s2027 GPU1) and `aux_full_b.json` (s2028, s2029), checked by script
+against m1/m2: identical apart from out, holdout, max-hours and seed.
+- Before the push: 80 tests pass; `dangvudinh/lifemate-code` versioned 11:30 (BUILD "9 Nov all-data side-task copies"),
+  downloaded and diffed against `src/lifemate`: identical apart from BUILD.txt, `notes_v2.jsonl` same bytes.
+  `dangvudinh/lifemate-asr-exp7` holds `medium_train.json` (608,694 bytes, = local and main's copy).
+- Pushed 11:32 GMT+7, both RUNNING:
+  `python scripts/kg.py --account acc2 push --hours 12 --dataset dangvudinh/lifemate-asr-exp7 aux-full-a jobs -- --plan "$(tr -d '\n' < scripts/plans/aux_full_a.json)" --deadline-hours 11.7`
+  and the same with `aux-full-b` / `aux_full_b.json`. acc2 quota before: 29.28 h left (reset 14 Nov 07:00 GMT+7).
+- Expected end about 22:30-23:00 GMT+7 (jobs deadline 23:15 at the latest).
+- Next, as soon as both are COMPLETE: public run on acc2 with the mean of the four adapters, plan
+  `scripts/plans/public_aux4.json` (= `public_aux.json` with the four adapters; avg5 speech, `--denoise --lookup 10`,
+  two shards), transcripts in the new private dataset `dangvudinh/lifemate-avg5-public` (245,979 bytes, = local):
+  `python scripts/kg.py --account acc2 push --hours 1.5 --from-kernel dangvudinh/lifemate-aux-full-a --from-kernel dangvudinh/lifemate-aux-full-b --dataset dangvudinh/lifemate-avg5-public public-aux4 jobs -- --plan "$(tr -d '\n' < scripts/plans/public_aux4.json)" --deadline-hours 1.3`
+  Then collect, merge the two shards, check 634 rows, and hand the file to the user. Expected public about 71-72
+  (final-soup3 69.00 + the side task's +2.54 on public); final-soup3 stays the fallback. Ledger 0015_aux-full4.
+
+## Can any model reach the 80-99 public scores? (9 Nov 2026, the user's question)
+
+Answer given: 95-99 no; 80-90 only for an exceptional rule-abiding team; best rule-abiding private scores most likely
+70-80. Evidence:
+- Final-round rules (description.md): system < 6B parameters, LLM < 5B, 16K context, 30 s per sample on one A30,
+  offline, no external models at inference, no labelling of public/private test, no reading `state.json`. The public
+  board takes an uploaded file and is "for reference only".
+- Scoring: wrong state hash (any wrong number, time, ID, count, order) = 0 for the sample.
+- Hearing: validation by wrong words in the final transcript, A/B/C: perfect 92.6/88.1/62.6, 1-2 wrong 82.6/79.7/60.4,
+  3+ wrong 32.3/43.0/54.7 (research_report.md section 3, 65.34-era model).
+- Perfect-hearing estimate for the current side-task model on the public mix (24/32/44): A ~96 (capped), B ~93
+  (88.1 + 4.99), C ~66 (62.6 + 3.42) -> ~81; the word-perfect subset is easier, so roughly 78-80. Hand transcription
+  of the 634 public clips alone explains scores around 80.
+- Label-noise floor ~1-2 % (research_report.md section 8), so 98-99 sits at the ceiling of what inputs can predict.
+- 96-99 appeared on 31 Oct, five days after data release, with a pack at 96.5-96.7; the only published rule-abiding
+  pipeline (Neeze/lifemate-zac2026) scores 49 public. A fresh web search (9 Nov) found no newer public pipeline.
+- Rough legit ceiling: A/B hearing-limited ~85-88 with ~5 % WER, C ~70-75 with RL on the simulator -> ~80 for an
+  exceptional team; typical strong teams 70-76.
+Recommendation: no public-board chasing; finish the aux-full4 model, then the Docker package (30 s limit, offline).
+
+## Validation score by number of gold calls (9 Nov 2026, the user's question)
+
+The best public file (0011_final-soup3, 69.00) trained on all rows, holdout included, so it has no honest validation
+score. Stand-in: its validation twin 0008 (same recipe, 75 % data, two-copy soup + avg5 speech; val 66.71, public
+65.07), with the side-task pair 0012 (val 71.57, tonight's recipe) beside it. 386 holdout samples.
+
+| gold calls | n | share | 0008 score | perfect | zero | fewer calls than gold | points lost (of 33.3) | 0012 score |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 15 | 4 % | 93.3 | 93 % | 7 % | 0 % | 0.3 | 100.0 |
+| 1 | 86 | 22 % | 78.7 | 78 % | 21 % | 1 % | 4.7 | 81.0 |
+| 2 | 125 | 32 % | 59.6 | 51 % | 32 % | 7 % | 13.1 | 64.2 |
+| 3 | 98 | 25 % | 67.3 | 57 % | 27 % | 14 % | 8.3 | 72.2 |
+| 4 | 38 | 10 % | 63.5 | 50 % | 29 % | 21 % | 3.6 | 67.7 |
+| 5+ | 24 | 6 % | 47.3 | 33 % | 50 % | 25 % | 3.3 | 61.6 |
+
+- Zeros (0008): 92 wrong state hash, 16 right state but no matched call.
+- The 2-call dip is a mix effect: 79 of the 125 are batch C (C 2-call 54.0), and 21 are read-then-ask (53.2).
+  Within batch B the score falls with length: 87.9 / 67.8 / 66.5 / 57.0 for 1-4 calls; batch C 71.6 / 54.0 / 57.3 /
+  50.5, and 13.9 on 6 samples with 5+.
+- Stopping early grows with length: fewer calls than gold in 7 / 14 / 21 / 25 % of 2 / 3 / 4 / 5+ samples.
+- Side task gains in every bucket; the largest is 5+ (+14.3), but that is 24 samples (about 3.4 samples' worth).
+Reproduce: `python scripts/score_by_calls.py twin=outputs/harm-check5/avg5_eval aux=outputs/notes-aux/aux_eval`.
+
+## Research: optimisation methods for multi-step tool calling, and which fits LifeMate (9 Nov 2026, 14:00 GMT+7)
+
+### Our failures first (validation, side-task pair 0012, 71.57; `scripts/first_error.py`)
+
+144 imperfect of 386 samples, 28.4 points lost. First divergence from the gold path (official call matching, in order):
+
+| first divergence | samples | points lost | heard ok (<= 2 wrong words in the restated request) |
+|---|---|---|---|
+| wrong argument in a write (free text 18, missing/extra arg 9, date/time 7, number 4, id 4, ...) | 50 | 8.9 | 27 |
+| wrong argument in a read (missing/extra arg 17, name 12, ...) | 38 | 7.7 | 17 |
+| different tool | 23 | 5.4 | 8 |
+| flow: no call 5, acted instead of asking 5, skipped 6, inserted 5, asked instead of acting 4, stopped early 4, extra after finishing 3 | 32 | 6.3 | 18 |
+
+- 112 of 144 (22.3 of 28.4 points, 79 %) go wrong at one call while the history so far is right; about half of those
+  (52) have a near-perfect restated request, so they are decision errors, not hearing errors.
+- Recovery is rare to need: 61 first off-path calls are reads, 12 came back empty or failed, 1 of those recovered.
+  The automatic retry of empty contact searches already gained only +0.08 to +0.34 (Wave 1).
+- Typical decision errors: gold lists all contacts (`contacts.search {}`) where the model searches by the spoken name
+  (3 of 3 examples in "read: missing/extra arg"); chained time arithmetic (reminder 15 min before a pickup that is
+  30 min before the appointment: 15:00 for 15:15; "tối mai bảy giờ" as 07:00); Central-dialect misreads; plan choice.
+- "Heard ok" uses <= 2 word errors because fillers count (nha/nhé, giùm/dùm, 5/năm): only 78 of 242 perfect samples
+  have 0 word errors.
+
+### Methods (web research, 9 Nov)
+
+| family | examples | what it fixes | fit for LifeMate |
+|---|---|---|---|
+| SFT on gold trajectories (+ masking, side tasks) | ours; Hammer function masking; distilling step-by-step | the base | in use; side task was our biggest gain (+4.85 val) |
+| synthetic multi-turn data | APIGen-MT / xLAM-2 (3B: 38.2 on tau-bench) | coverage of tools and dialogues | `--synth package` already; no gap found in the failures |
+| rejection-sampling fine-tuning, expert iteration | RFT (2504.13145), SWE-smith, JOSH (+74 % on ToolWOZ, 8B) | missing gold trajectories | we have gold for every sample: little new information |
+| on-policy corrections / DAgger / splicing | OEC (2512.14895, SWE), DAgger for agents (2605.12913, 4B/8B SWE), Agent-R (+5.59 %) | compounding errors after a first mistake | small pool here (flow 6.3 points; 12 empty reads, 1 recovery) |
+| step-level preference at critical steps | ETO, IPR (SFT term matters most), CSO (2602.03412: +37 % / +26 % relative vs SFT on deep-search; 16 % of steps supervised) | the wrong decision at the exact step | best match: 79 % of our lost points start at one call; gold + simulator give the critical step and the verified alternative for free |
+| RL with verifiable rewards | ToolRL (2504.13958: GRPO beats SFT on held-out benchmarks from 4k samples), multi-turn GRPO (2507.05065; NeurIPS 2026: 2B 4.3 -> 58.7 % from a weak SFT) | everything, in principle | CacheRL (2606.14179): 4B multi-turn tool calling, RL on a strong SFT gives +0.023 reward, "stability, not gains"; rollouts too slow on T4 for 7 days |
+| test-time search / voting | self-consistency, best-of-N, beam search (JOSH) | variance in single decisions | one ToolEnv per sample with every call logged, and deterministic decoding: only step-level voting across greedy model copies is legal; soup already captures most of it |
+
+### Recommendation (awaiting the user's go)
+
+Critical-step preference training (step DPO, CSO-style, with gold as the verified alternative): pairs at the first
+divergence (prefix = gold history, chosen = gold call, rejected = the model's own call), from cross-fitted fold models
+so the mistakes are genuine; DPO loss plus an SFT term on chosen; a small LoRA on top of the soup.
+- Gain: +1 to +3 on validation expected, could be 0 (addressable pool about 16 points: 52 decision errors + flow).
+- Time: about 3 days; about 25 GPU hours (3 fold models with `--max-hours` near 7, rollouts on their held-out folds,
+  DPO runs, one validation run, then DPO on the aux-full4 soup and one public run).
+- Detectability: >= +3.5 is clear on validation; +1 to +3 sits in the paired noise, so a rule fixed in advance
+  (>= +1.0, neither half down by more than 1.0, no new format errors) plus one public check decides.
+- Risk: DPO can damage formats (as negative weights did); guarded by the SFT term and the format check.
+
+### Step-preference plan, part 1: fold models on the new accounts (9 Nov 2026, from 14:20 GMT+7)
+
+The user added acc4 (bach7904) and acc5 (dngnguyc); both passed a GPU test job (2x T4, internet, 30 h each). acc5's
+first test sat QUEUED; deleted with `kg.py --account acc5 cli kernels delete -y` and re-pushed as `gpu-check2`.
+
+User's question: side task and the step training in one model, or two models averaged? Answer: one model, in sequence
+(the preference stage starts from the side-task soup); averaging the soup with its own preference-trained version is
+kept as a strength dial (for example 50/50), tested on validation without new training.
+
+- Folds: `scripts/make_dpo_folds.py` -> `src/lifemate/folds_dpo.json`, the 1,159 samples outside the validation set in
+  3 folds (387/386/386, stratified by batch and call count, seed 2026); `data.id_set("fold:K")` reads them, so
+  `train --holdout-file fold:K` and `infer --ids-file fold:K` work unchanged.
+- `train --drop-held-notes`: the notes file has notes for every fold (they are training samples of the final model),
+  and `load_notes` refuses held-out notes by default (the validation guard, kept). With the flag, fold K's notes are
+  dropped and counted in the log. Tests: `tests/test_dpo_folds.py` (3 new); full suite 83 passed.
+- Plans `scripts/plans/dpo_fold{1,2,3}.json`: per GPU, train the side-task recipe of aux-full without fold K
+  (`--max-hours 9.5`, seeds 2026 / 2027), run it on fold K (avg5 out-of-fold transcripts, `--lookup 10`), wait for the
+  other seed, then run the two-seed average on half of fold K each. Three readings per fold for the pairs.
+- `scripts/build_pairs.py`: pairs at the first wrong step (prefix = gold history, chosen = gold step, rejected = the
+  run's step; DONE for stopping early or an extra call). Kept only for real mistakes (the rejected call matches no
+  gold call), heard ok (<= 2 word errors after dropping fillers), not free-text-only. On the two existing validation
+  runs (aux 0012 + twin 0008): 772 rows, 302 imperfect -> 92 pairs from 82 samples (53 free-text-only, 113 misheard,
+  19 no clean mistake, 25 duplicates).
+- `src/lifemate/dpo.py` (step-preference trainer, written while the fold models wait): merges the soup into the base
+  (the reference), adds a fresh LoRA r16 on train.py's modules (the policy), rebuilds each pair as the agent loop fed
+  it (run's transcripts and restated request, gold history up to the step), scores only the tokens after the part
+  both sides share (the restated request is never a target), loss = DPO (beta 0.1) + SFT on the chosen tokens
+  (weight 1.0), reference log-probs cached once with the LoRA off, lr 2e-5 cosine, 2 epochs, grad-accum 8. Result =
+  one more adapter: `infer --adapter soup...,dpo --adapter-weights 1/n,...,w` (w = 0.5 is the 50/50 dial).
+  Tests `tests/test_dpo.py` (4, tiny random Qwen3.5 on CPU): pair layout at step 0 and later, reference = policy at
+  the start (DPO = log 2), and 15 steps raise the chosen step and the margin.
+- acc4 got the full data (1.1 GB, about 0.5 MB/s upload). acc5 gets a slim `lifemate-data` without audio (39 MB,
+  `data/slim`, hard links): the fold models read text transcripts only.
+- Pushed 14:47-14:50 GMT+7, all RUNNING: `bach7904/lifemate-dpo-fold1`, `-fold2` (acc4), `dngnguyc/lifemate-dpo-fold3`
+  (acc5), each `kg.py --account <acc> push --hours 11.5 --dataset <owner>/lifemate-asr-text dpo-fold<K> jobs --
+  --plan "$(tr -d '\n' < scripts/plans/dpo_fold<K>.json)" --deadline-hours 11.2`. Expected end about 01:30-02:00 Tue.
+  acc4's full data upload stalled at 0.66 of 1.1 GB (no bytes for 80 s), was stopped, and replaced by the slim data.
+- **Keep rule for the step-preference test, fixed now (before any result):** validation model = the m1+m2 pair
+  (0012, 71.57) + the step-preference adapter trained only on fold 1-3 pairs (`--exclude splits`), weight 1.0 first.
+  KEEP if the validation mean is >= 72.57 (+1.0), neither half (random, held-out apps) is lower than 0012's by more
+  than 1.0, and there are no more invalid calls or broken asks than 0012 has. Only if weight 1.0 fails on format or a
+  half, weight 0.5 is tested once under the same rule. Paired bootstrap as in `compare_aux.py`.
+- Known, accepted leak path: fold-K models trained on the validation samples too, and their wrong calls on folds 1-3
+  are the rejected sides. No validation label enters a pair (prompts, gold and wrong calls are all fold 1-3); the only
+  channel is which fold 1-3 samples a fold model gets wrong, which carries no validation answer.
+- 15:00 GMT+7 checks. Fold sessions started cleanly: 2x T4 each; notes dropped 349 / 352 / 354 (sum 1,055 = all
+  notes), kept 706 / 703 / 701; 1,158-1,159 training samples + 564 synthetic; 1,034-1,036 planned steps at about
+  0.49 min/step, so training ends before the 9.5 h cap (~23:30) and the fold runs finish ~00:30 Tue.
+  aux-full-a/-b (acc2) are healthy: step 380 and 360 of 1,314 after ~199 min (0.525 min/step, loss 0.7 -> ~0.28),
+  so the 11.2 h cap ends them at ~1,280 steps around 22:50-23:00.
+- aux-full-a/-b: scripts ended ~23:00 (training stopped at the 11.2 h cap: s2026 1,296 steps / 1.97 epochs, s2027
+  1,287 / 1.96, s2028 1,191 / 1.81, s2029 1,230 / 1.87); the website showed the versions cancelled after the 12 h
+  limit (23:32) while the API still said RUNNING; by 02:09 the API reported both COMPLETE (outputs saved). All four adapters were downloaded at 23:28 to
+  `outputs/aux-full/{a,b}/s20xx` and uploaded as `dangvudinh/lifemate-aux4-adapters` (ready 23:41, sizes checked).
+  Lesson: give the session limit at least 30 min above the training cap.
+- 23:43 pushed `dangvudinh/lifemate-public-aux4` (`--hours 2 --dataset dangvudinh/lifemate-aux4-adapters --dataset
+  dangvudinh/lifemate-avg5-public`, plan `public_aux4.json`, `--deadline-hours 1.6`); queued until the old sessions
+  cleared, RUNNING 23:44, both shards found all four adapters.
+- 10 Nov 00:06: `dpo-fold1` (acc4) and `dpo-fold3` (acc5) ended ERROR. Training fine on all four models (1,034-1,036
+  steps, 2.0 epochs, ~530 min). Cause = plan bug: the per-model fold runs (`infer ... --ids-file fold:K`) had no
+  `--shard/--shards`, so infer started two workers on the one GPU the job owns; one worker finished its half, the
+  other ran out of memory (exit 1), and the two-model average step was skipped. Net result per fold: model a ran on
+  one half and model b on the other, so every fold sample still has one out-of-fold run: fold 1 387/387 (score 69.45),
+  fold 3 386/386 (69.13). fold2 (still running) will end the same way. Outputs in `outputs/dpo-fold{1,3}`.
+- `lifemate-public-aux4` COMPLETE 00:16 10 Nov (29.7 / 29.9 min per shard, exit 0). Merged in final-soup3's id order:
+  `outputs/public-aux4/submission_public_aux4.jsonl`, 634 rows, 0 format errors, 38 empty-call rows (final-soup3 38,
+  public-aux 37); final state equal to final-soup3 on 520 rows, to public-aux (m1+m2) on 521. Handed to the user for
+  upload. Reference public scores: final-soup3 69.00, m1+m2 67.61.
+- **aux-full4 public score: 68.71** (user upload, 10 Nov 2026): -0.29 vs final-soup3 (69.00), +1.10 vs m1+m2 (67.61).
+  The two files differ in final state on 114 of 634 rows; a 0.29 gap is far inside the noise of that comparison
+  (rough paired SE about 1 point), so public calls it a tie. Validation (0012 vs 0008, paired, +4.85) is the only
+  evidence that separates the recipes, and it favours the side task. Decision: aux-full4 stays the base for the
+  step-preference stage; final-soup3 stays the best public file.
+
+### Step-preference validation run (10 Nov 2026, written before it runs)
+
+- Fold sessions: all three ended ERROR after training (plan bug, above); fold 2 386/386 covered (67.28). Pairs from
+  the six per-model fold runs: `scripts/build_pairs.py --exclude splits` -> `outputs/pairs/pairs_folds.jsonl`, **231
+  pairs from 231 samples** (fold 1 66, fold 2 78, fold 3 87; 449 imperfect rows, 116 misheard, 58 free-text only, 44
+  no clean mistake). Kinds: wrong arguments 119, wrong tool 63, acted instead of asking 23, stopped early 13, extra
+  call 7, asked instead of acting 6. Step of the first mistake: 0: 122, 1: 62, 2: 28, 3: 17, 4: 2.
+- `dpo.py` fixes found by new CPU tests before any GPU run (90 tests pass):
+  - backward ran outside the memory-efficient attention context, so checkpointing recomputed the layers with another
+    kernel and raised CheckpointError on the first step; it now runs inside it, as `train.backward_loss` does
+    (`tests/test_dpo.py::test_main_end_to_end_on_tiny_model`, `::test_pair_backward_matches_autograd`);
+  - mixed-rank merge (r32 soup + r16 step adapter, weights 0.5/0.5/1.0) is exact
+    (`tests/test_adapter_weights.py::test_mixed_ranks_soup_plus_step_adapter`);
+  - the schedule decays by time when the cap comes first (as train.py).
+- **Learning rate changed before the run.** 231 pairs x 2 epochs / grad-accum 8 = 58 steps. At peak 2e-5 the summed
+  learning rate is ~6e-4; the side-task SFT runs did not move their loss in their first ~7e-4 (steps 1-20: 0.70 ->
+  0.74), and moved it from ~2.6e-3 on (step 40: 0.53). So two arms run in parallel, one per GPU, same pairs, beta 0.1,
+  SFT weight 1.0, r16, 2 epochs, cap 3.0 h: **A = peak 5e-5** (sum ~1.5e-3), **B = peak 1.5e-4** (sum ~4.4e-3).
+  Each arm is then run on all 386 validation samples on its own GPU with the 0012 flags (`--transcripts
+  auto:avg5_train.json --ids-file splits --budget-s 60 --denoise`, no lookup) and `--adapter m1,m2,dpo
+  --adapter-weights 0.5,0.5,1.0`.
+- **Keep rule, amended now for two arms:** the arm with the higher validation mean is judged; to pay for picking the
+  better of two, its bar is **>= 73.07** (0012's 71.57 + 1.5, was + 1.0 for one arm); neither half (random, held-out
+  apps) lower than 0012's by more than 1.0; no more invalid calls or broken asks than 0012. Paired bootstrap as in
+  `compare_aux.py`. If neither arm passes, the step-preference stage is dropped (no third try on validation).
+- Pushed 00:41 GMT+7 10 Nov, RUNNING: `python scripts/kg.py --account main push --hours 5.5 --from-kernel
+  tranbadat/lifemate-notes-aux --dataset tranbadat/lifemate-asr-text --dataset tranbadat/lifemate-pairs dpo-val jobs --
+  --plan "$(tr -d '\n' < scripts/plans/dpo_val.json)" --deadline-hours 5.2`. Code `tranbadat/lifemate-code` versioned
+  just before (dpo.py fixes), pairs in `tranbadat/lifemate-pairs`; main's `avg5_train.json` = 608,779 bytes, the size
+  the fold runs used. Each GPU: train its arm (cap 3.0 h), then all 386 validation samples with `--shard 0 --shards 1`
+  (one worker on the job's own GPU: the missing flag is what broke the fold runs' second step).
+- **01:35 GMT+7: first session stopped (notebook deleted) after 10 training steps and restarted as
+  `tranbadat/lifemate-dpo-val2` at 01:37 (same command, new slug; no validation output existed).** Its
+  training log showed (diagnostics only): reference pass 20.2 min (mean log-prob chosen -2.43, rejected -3.44, 229
+  pairs, 2 longer than 3,700 tokens); steps 1-5 changed nothing (margin 0.0, both arms identical loss 0.9116: the fp16
+  scaler skipped them while its scale fell from 2^16); at step 10 both arms moved the right way (1.5e-4: margin
+  +0.003, rejected -0.033, chosen -0.003; 5e-5: +0.0007, -0.009); ~20 s per pair. But the time-based decay counted
+  the reference pass (lr at step 10 already 1.27e-4 of 1.5e-4), so the summed learning rate would have been ~21 x
+  peak: ~1e-3 for 5e-5 (where the SFT runs had not moved) and ~3e-3 for 1.5e-4. A null result would not have told
+  "method fails" from "under-trained", and there is no third try.
+  Fixes: scaler starts at 2^11; the decay runs over training time only (budget = cap minus the setup); cap 3.4 h.
+  **New arms: A = 1.5e-4 (sum ~4.4e-3), B = 3e-4 (sum ~8.7e-3).** Keep rule unchanged: the better arm needs >=
+  73.07, halves within -1.0 of 0012, no new format errors; if neither passes, the stage is dropped.
+  `dpo.py` rows now also log `skipped_steps` and `scale`.
+- Decision script, fixed before results: `scripts/compare_dpo.py <arm evals> --baseline outputs/notes-aux/aux_eval`.
+  "Invalid calls" = total `repairs` (a generated call the validator rejected; 0012: 7); "broken asks" = samples that
+  stopped other than done/asked (0012: 0). Paired bootstrap per `compare_notes.paired`, halves and batches A/B/C
+  printed. Dry run on stand-ins reproduces 0008 vs 0012 = -4.85 (95 % -8.32 .. -1.43).
+- dpo-val2 early rows (diagnostics): reference 17.4 / 17.7 min (same means, -2.43 / -3.44); step 5 (40 pairs): A
+  1.5e-4: 2 skipped steps, scale 512, margin +0.0054, chosen -0.003, rejected -0.058; B 3e-4: 3 skipped, scale 256,
+  margin +0.0096, chosen -0.024, rejected -0.120. ~2.6 min per step: training ends ~04:30, validation ~05:40.
+
+### Step-preference validation: result (10 Nov 2026, 05:49 GMT+7) - DROPPED
+
+`tranbadat/lifemate-dpo-val2` ended COMPLETE at 05:49. Both arms trained the full 58 steps (2 epochs over 229 pairs;
+6 / 5 overflow-skipped steps; ~197 min) and evaluated all 386 validation samples (~50 min). Decision by
+`scripts/compare_dpo.py` (rule fixed before the result), saved to `outputs/dpo-val2/decision.json`:
+
+| | mean | vs 0012 (95 %) | random half | held-out apps | A / B / C | asked | repairs |
+|---|---|---|---|---|---|---|---|
+| 0012 (m1+m2) | 71.57 | | | | | 44 | 7 |
+| A, lr 1.5e-4 | 59.38 | -12.18 (-16.02 .. -8.33) | -12.87 | -11.44 | -16.1 / -5.8 / -15.5 | 94 | 5 |
+| B, lr 3e-4 | 45.42 | -26.15 (-30.66 .. -21.66) | -23.99 | -28.51 | -29.8 / -23.8 / -26.7 | 168 | 6 |
+
+**Decision: DROP** (judged arm A fails the 73.07 bar and both half floors). Ledger 0016 / 0017, both discarded;
+backlog #2 dropped.
+
+Why (diagnostics on arm A; same request text as 0012 on 386 / 386, so the hearing side is identical):
+- 61 samples went from acting (done) to asking; that alone costs 7.95 of the 12.18 points. Asks on samples whose
+  gold has no ask call rose from 15 to 62, while asks on the 39 gold-ask samples rose only 29 -> 32.
+- On the 281 samples where both acted, the new calls are worse too (-3.83 points); asked -> done +0.80, asked ->
+  asked -1.21.
+- Training rows: the margin grew mostly by pushing the rejected steps down (rejected -14 to -25 nats against the
+  reference, chosen about +1). With the model's own confident call made unlikely, the next most likely first step was
+  `sys.ask_missing_info`; the 23 "acted instead of asking" pairs (chosen = ask) point the same way. Doubling the
+  learning rate doubled the damage, so a gentler arm would at best land between 0 and -12.
+- Cost: ~14 GPU-hours on main (first session 1 h + 2 x 4.2 h, plus 3 fold sessions on acc4 / acc5 earlier).
+
+What stays: the final model is the four all-data side-task copies (aux-full4, public 68.71; final-soup3 69.00 is the
+best public file, the tie is within noise). The fold pairs (`outputs/pairs/`), `dpo.py` and its tests stay in the
+repo as a recorded negative result; the uploads `tranbadat/lifemate-pairs-all` and `tranbadat/lifemate-aux4-adapters`
+are not needed any more.
+
+### Step-preference: why it failed, second look (10 Nov 2026)
+
+Local analysis of `outputs/pairs/pairs_folds.jsonl`, the dpo-val2 training rows and the arm A / B validation details
+(no new GPU run):
+- The pairs are all exceptions. Each pair is a spot where the usual move was wrong, so the chosen side over-represents
+  unusual moves: `sys.ask_missing_info` is chosen in 26 pairs and rejected in 6; 12 pairs choose `contacts.search {}`
+  over `contacts.search {query: X}`. No pair shows the usual move being right, and the SFT term covers only the 229
+  chosen steps. The model learned "the unusual move wins" as a general rule.
+- The shift is global, not aimed at the rejected tools: of the 40 samples whose first call became an ask, 47 % had a
+  first call that ever appears on a rejected side, against 49 % of all samples. Newly asked samples (61) had a 0012
+  score of 0.57 (all: 0.72): ask took over where the soup was unsure. Only 6 of the 61 have an ask in gold.
+- `contacts.search` with empty arguments: 2 (0012) -> 28 (A). This copies the 12 empty-search pairs onto every search,
+  but it costs nothing (-0.11 points; the search is read-only). The cost: new asks 7.95 points, worse calls on the
+  rest 4.35.
+- Push-down, not pull-up: by the end the rejected steps fell 14-25 nats against the reference, the chosen steps rose
+  ~1. DPO loss was still ~0.25-0.30 at step 58 with beta 0.1, so the push never stopped.
+- The rejected calls were not the soup's own mistakes: they come from the fold models, while m1+m2 trained on those
+  same 1,159 samples (reference sums: chosen -2.43, rejected -3.44, so the soup already preferred gold on average).
+- Dose: -12.18 at lr 1.5e-4, -26.15 at 3e-4, about linear, with no sign of a positive region at lower strength.
+- Ruled out: hearing (same request text 386 / 386), format (repairs 5 / 6 vs 7), trainer bugs (CPU tests; margin
+  and pair accuracy moved as intended, 0.9 at the end).
+
+### Step-preference: potential and data needs (10 Nov 2026, user asked to reassess rather than drop)
+
+User (10 Nov): judge the method on its potential for tool choice and argument filling, not on days left; the user
+says when to prepare the private submission. Analysis only, no GPU run. Scripts in the session scratchpad
+(`pool.py`, hand labels of the 77 heard-ok errors); numbers below are on 0012 (`outputs/notes-aux/aux_eval`).
+
+**Ceiling on validation.** 0012 loses 28.43 points: 14.57 on misheard requests (> 2 word errors after fillers,
+out of reach for any LLM-side training), 13.86 on 77 heard-ok samples. Hand-labelled cause of the heard-ok losses:
+
+| cause | n | points | fit for preference training |
+|---|---|---|---|
+| optional-argument / habit conventions | 24 | 3.19 | yes, if gold is consistent |
+| arithmetic and date reasoning (minutes from times, "day before X", 19:00 vs 07:00) | 12 | 3.11 | no: teaches a value, not the computation |
+| branches, several items, extra/missing step | 8 | 2.07 | partly |
+| free-text wording (token F1 <= 0.6) | 15 | 1.67 | no: gold wording is idiosyncratic |
+| no call at all | 4 | 1.04 | yes |
+| wrong tool among look-alikes (topup vs transfer, get_rate vs convert) | 4 | 0.95 | yes |
+| ask vs act | 5 | 0.85 | yes, balanced |
+| info from context / history | 3 | 0.60 | partly |
+| misheard word within 2 errors | 2 | 0.39 | no |
+
+Fit for preference: about 8.7 points. Some conventions are inconsistent in gold itself (train, non-validation):
+`calendar.create_event` has `end` in 15/25, `calendar.list_events` has a date in 15/85, `contacts.search` is empty
+in 23/190, a kinship word is kept in the query 23 times and dropped 12 times; about 1.5 of the 8.7 points sit there.
+Clean pool ~7 points; a method that fixes 25-50 % of it gives **+1.7 to +3.5 on validation**. Near-miss share (any
+of 7 other validation runs perfect on the sample): 29 of 77 samples, 4.98 points; 48 samples (8.88) are wrong in
+every run.
+
+**Why 231 pairs could not reach it.**
+- Coverage: the 231 fold pairs fall into 121 (tool, error) patterns, 87 of them seen once; 9 patterns have >= 5
+  pairs. Of the 77 heard-ok validation errors, 8 (1.34 points) have a matching pattern with >= 5 pairs, 9 (2.03)
+  with 1-4, 21 (3.78) share only the tool, 33 (6.17) are on tools that appear in no pair. The one pattern with real
+  mass was "acted instead of asking" (23), which is what the model learned.
+- Unseen apps: 21 heard-ok errors (4.65 points) are on apps missing from real training data (door_lock, fitness,
+  learning, library, package_tracking, subscriptions); the held-out-app half loses 16.38 of the 28.43 points. Rollouts
+  on real training samples cannot give pairs for them; at private time the 11 public-only apps play this role.
+- Mix mismatch: fold pairs are 10 % "acted instead of asking" and 13 % missing/extra argument; 0012's own validation
+  pairs (`pairs_holdout_aux`, 53) are 4 % and 26 %.
+- One-sidedness (ask chosen 26 / rejected 6; empty search chosen 12 / rejected 0) and gold noise (above).
+
+**Data v2 spec (what would have to change).**
+1. More genuine pairs: the six fold adapters are local (`outputs/dpo-fold{1,2,3}/f{K}{a,b}/adapter`). Run each on
+   its held-out fold with step probing (gold prefix up to every gold step, 2,635 steps in train instead of one first
+   divergence per sample) and several samples per step (T ~0.8, 4 samples) besides greedy. Expected 4-6x the current
+   yield, ~1,000-1,500 unique pairs (estimate, to be checked on the first run).
+2. Unseen-app pairs: fresh instances from `scripts/make_synth_held.py` / `make_synth.py` (never trained on), rolled
+   out the same way; keep argument-level pairs only. Our templates' habits differ from real gold:
+   `learning.schedule_lesson` after `list_courses` real 4/9, synth 14/14; `reschedule_delivery` after `track` real
+   3/5, synth 12/12; argument conventions mostly match (`fitness.get_activity` has a date: real 13/15, synth 20/21).
+3. Mirror pairs from gold so no move is one-sided: ask rejected where gold acts (gold ask share at write/ask steps
+   12.6 %), filled vs empty argument per tool, tool A vs B both ways.
+4. Filters: heard ok; drop free-text-only; drop pairs whose only difference is an argument gold uses in 20-80 % of
+   that tool's calls; drop number/date pairs that need arithmetic.
+5. Amount: >= 5 genuine pairs (plus mirrors) for the patterns behind most validation errors; with 38 % singletons
+   that is roughly 1,000-2,000 genuine + as many mirrors, 2,000-4,000 pairs.
+6. Training: one stage, preference term inside the normal SFT run (all SFT samples every epoch, pairs ~10-20 % of
+   batches, reference-free odds-ratio / length-normalised loss), so every ordinary decision keeps its anchor and the
+   reference is not a model that memorised the pair samples.
+
+### Step-preference data v2, part 1: step probing (10 Nov 2026, written before it runs)
+
+User (10 Nov): continue the step-preference work; time is not a reason to stop.
+
+- `src/lifemate/probe.py` (new): for each sample, the prompt is fed once; at every gold step (gold history, the
+  model's own greedy restated request in the first think block, gold results) the model answers greedily and
+  `--samples` times with sampling (T 0.8, top-p 0.95, seeded per sample and step); then the gold step is fed with its
+  log-prob measured (lp_gold) and the next prefix follows. After the last gold call the gold answer is the closing
+  reply. Answers start from a copy of the cache (snapshot/restore, as in prompt lookup), so they all see the same
+  prefix. One row per (sample, step) in `probe.{shard}.jsonl`; a restart continues after the last finished sample.
+- Tests `tests/test_probe.py` (8, tiny random Qwen3.5 on CPU): greedy answers equal an uncached recompute after a
+  sampled answer (restore is exact on the hybrid cache), lp_gold equals the uncached log-prob, the fed prefix at the
+  last step equals `dpo.encode_pair`'s chosen sequence, seeded sampling repeats, builder kinds and filters.
+- Found by the tests: `build_pairs.py` stored the restated request with a trailing newline, so `dpo.py`'s first
+  think block read `text\n\n</think>` (one newline more than the model writes). `encode_pair` now strips it. It touched
+  every v1 pair's shared prefix; not the cause of the -12 (the push came from the pairs), but fixed.
+- `scripts/probe_pairs.py` (new): pairs from probe rows. Real mistakes only (no gold call matched; a later gold call
+  = another order, skipped; an earlier one = repeat, kept; DONE while calls remain; a call after the last one); heard
+  ok; not free-text only; new filters: gold noise (only an optional argument's presence differs and gold uses it in
+  20-80 % of that tool's calls) and values (only number/date arguments differ; `--keep-values` keeps them). Each pair
+  records `n_wrong` of `n_answers`, greedy or not, lp_gold, lp_rejected. Mirrors (`--mirror-ratio`, default 1): for
+  each chosen = ask pair, a pair where gold writes with an id and rejected = asking for it; for each pair whose chosen
+  side omits an argument, a pair at a gold call of that tool that has it, rejected = without it. The summary prints the
+  chosen/rejected balance per move and the pattern counts.
+- Plans `scripts/plans/probe_fold{1,2,3}.json`: per fold, model a on GPU 0 and model b on GPU 1, each on the whole
+  fold (386-387 samples; the dpo-fold runs gave each model half a fold), avg5 transcripts, 4 samples per step,
+  `--max-hours 8.5`. Accounts: fold 1 acc4 (bach7904), fold 2 main, fold 3 acc5 (dngnguyc); each gets the fold's two
+  adapters as `<owner>/lifemate-fold<K>-adapters` and a fresh code version; `push --hours 9.5 --dataset
+  <owner>/lifemate-asr-text --dataset <owner>/lifemate-fold<K>-adapters probe-fold<K> jobs -- --plan ...
+  --deadline-hours 9.0`. Estimate ~45 s per sample (~800 decoded tokens), ~5 h per session.
+- **Check of the data, fixed now (before results):** the data stage is worth a training run if, after filters and
+  mirrors, (1) there are >= 1,000 genuine pairs, (2) the patterns behind the 77 heard-ok validation errors of 0012
+  have >= 5 pairs for errors worth >= 3 of the 13.86 points (it was 1.34 with v1), and (3) no move is one-sided by more
+  than 2:1 after mirroring. If (1) or (2) fails: add fresh synthetic samples for the unseen apps and more samples per
+  step before any training.
+
+### Step-preference data v2, part 2: pairs inside SFT (10 Nov 2026, code only)
+
+Full-sequence pairs would double each training run (two ~3k-token sequences per pair; the linear-attention layers
+cannot share a prefix between two tails in one pass), and the runs already stop at the 9.5 h cap near 1.9 epochs.
+Instead each pair is attached to its own training conversation: at gold step t the prefix is gold, so the gold
+step's tokens are already SFT targets; the wrong step shares them up to the first token where they part. The logits
+there are computed anyway, so `train --pairs FILE --pair-weight W` adds
+`W * sum w * -log sigmoid(z_gold - z_wrong) / sum w` per conversation at no extra cost (`src/lifemate/contrast.py`,
+`train.backward_loss`). Every other token keeps its SFT target as the anchor, there is no reference model, and the
+sigmoid stops pushing once the wrong token no longer competes (a few logits), unlike the 14-25 nat push of dpo-val2.
+Positions are found from the end of the conversation (the tail turns are encoded exactly as `_encode_once` does,
+with the conversation's own renaming), checked against the tokens, and a pair whose chosen side is not that step's gold
+is skipped, never misplaced. Pairs of held-out samples are refused. Pairs draw no random numbers, so the encoded data
+is the same as without them. The log rows add pair_margin / pair_right / pairs_seen; `pairs_attached.json` counts
+attached and skipped. Tests `tests/test_contrast.py` (3): positions at the first differing gold token for an omitted
+argument, ask vs act and an extra call; renamed conversations; weight 0 equals plain SFT; 12 steps widen the margin.
+Suite: 102 passed.
+- Pushed (10 Nov, GMT+7): `bach7904/lifemate-probe-fold1` 11:15, `tranbadat/lifemate-probe-fold2` and
+  `dngnguyc/lifemate-probe-fold3` ~11:22, all RUNNING. The first launch ran the three code uploads in parallel; they
+  share the staging folder `data/kaggle_stage/lifemate-code`, so main hit FileExistsError and acc5 got 403 (the
+  metadata then named another account's dataset). Code was uploaded again one account at a time before the pushes.
+  Lesson: never run two `kg.py code`/`upload` of the same slug at once. Adapter uploads took ~75-85 min (1.4 GB at
+  0.1-0.25 MB/s); the adapters are fp32 (215 MB zipped each).
+- Fold 1 done 14:55 GMT+7 (`bach7904/lifemate-probe-fold1`, both shards exit 0, 216.5 / 217.2 min; 387 samples,
+  1,262 steps each, 6,310 answers each, 1 malformed, none cut at 256 tokens). Sanity: the greedy first step and
+  restated request equal the earlier full eval runs (`outputs/dpo-fold1/f1{a,b}_eval`) on 191/194 and 187/193 samples.
+  Early pairs from fold 1 alone (`outputs/pairs/pairs_v2_fold1.jsonl`): 2,061 mistakes; dropped 1,001 misheard,
+  223 free text only, 45 values, 8 gold noise, 461 duplicates merged; **323 genuine + 44 mirror pairs**, 149 samples,
+  122 patterns (17 with >= 5 pairs). Coverage of 0012 heard-ok errors: >= 5 pairs 1.99 pts, 1-4 pairs 1.30, tool in
+  pairs but another error 3.98, tool in no pair 6.10. Balance: ask 25:35, DONE 28:10 (one-sided), contacts.search
+  query 12:4. Projection for three folds: ~970 genuine pairs (bar 1,000) and >= 3 pts coverage only if the 1-4-pair
+  patterns reach 5; DONE balance needs mirrors. Final check waits for folds 2 and 3.
+
+### Step-preference data v2, part 3: data check and validation run (10 Nov 2026, ~15:15 GMT+7, written before it runs)
+
+- Folds 2 and 3 done (`tranbadat/lifemate-probe-fold2` 220.3 / 223.2 min, `dngnguyc/lifemate-probe-fold3` 220.4 / 220.9
+  min, all exit 0, every sample probed, none stopped by time).
+- `probe_pairs.py` on all six runs: 37,940 answers, 6,226 mistakes; dropped 2,446 misheard, 654 free text only, 183
+  values, 111 gold noise, 1,748 duplicates merged; **1,084 genuine pairs**, 471 samples, 266 patterns (58 with >= 5,
+  117 singletons). Kinds: wrong arguments 428, wrong tool 359, acted instead of asking 117, extra call after finishing
+  99, asked instead of acting 45, stopped early 34, repeat 2.
+- **Check (3) failed as first built, and the cause was the mirror code:** it added one mirror per ask / omitted-argument
+  pair even where genuine pairs already pushed the other way (contacts.search query 21:14 became 35:14), and had no
+  mirror for DONE (99 chosen : 34 rejected). Fixed before any training (the 2:1 bar unchanged): mirrors now fill only
+  each move's shortfall, a new "keep going" mirror (rejected = DONE at a later gold call) balances DONE, mirror steps
+  are taken least-sure first (lowest lp_gold: a pair on a step the model already gets right gives ~0 gradient), and a
+  move that cannot be mirrored (an argument present on the chosen side more often: the rejected side would need a
+  value) is capped by pair weight to 2:1, repeated until stable (pairs that swap two arguments carry two moves);
+  weight 0 = left out. Coverage is counted on kept pairs only.
+- Result `outputs/pairs/pairs_v2.jsonl` (1,240 pairs: 1,063 genuine + 177 mirrors; 37 down-weighted, 25 at weight 0
+  left out): ask 132:131, DONE 99:99, list_events date_from/date_to 17:19, contacts.search query 21:14; worst weighted
+  ratio 2.0. **Check: (1) 1,063 >= 1,000 pass; (2) coverage 3.12 >= 3 pass (16 samples; 1-4 pairs 1.26 more); (3) 2.0
+  <= 2:1 pass.** Attach check with the real Qwen3.5 tokenizer and the 0012 encoding (tool drop 0.5, label history,
+  denoise, with and without made-up names): 1,222 of 1,240 attached, 0 skipped, 18 in 10 conversations over 3,700
+  tokens.
+- **Run:** `scripts/plans/pairs_val.json` = `notes_aux_folds.json` (0012: m1 seed 2026, m2 seed 2027, holdout splits,
+  side task package-v2, same flags) plus `--pairs auto:pairs_v2.jsonl --pair-weight 0.5` on both trainings; validation
+  of the m1+m2 soup on the 386 samples (avg5 speech, plain decoder, as 0012) into `pairs_eval`. acc5 (dngnguyc, 17.2 h
+  left): fresh `lifemate-code`, new `dngnguyc/lifemate-pairs-v2`, existing `lifemate-asr-text`;
+  `push --hours 12 ... --deadline-hours 11.6`.
+- **Keep rule, fixed now (one arm):** `python scripts/compare_dpo.py outputs/pairs-val/pairs_eval --bar 72.57` (0012's
+  71.57 + 1.0, as for one arm before): mean >= 72.57, neither half (random, held-out apps) below 0012's by more than
+  1.0, no more repairs (7) or abnormal stops (0) than 0012. Diagnostics, not part of the rule: the 16 covered samples,
+  asks (0012: 44), and the training log's pair margin. KEEP = the pairs join the recipe for the next all-data models;
+  DROP = pairs-inside-SFT at weight 0.5 closed on this data (a larger data set would be a new proposal).
+- Caveat: the same seeds as 0012 do not give the same run (the contrast changes every update after the first pair),
+  so seed noise of a two-copy soup is inside the difference; the +1.0 bar is the margin for it.
+- Launch: `dngnguyc/lifemate-pairs-val` and `-val2` sat QUEUED on acc5 and were deleted; a retry loop (delete, push
+  under the next slug, 5 min each) got `dngnguyc/lifemate-pairs-val3` RUNNING at 15:27 GMT+7 on its first try. Same
+  plan, code and pairs. Expected: training ~10 h, validation ~30 min, result ~02:00-02:30 GMT+7 11 Nov; then
+  `kg.py --account acc5 collect pairs-val3` and the rule above on `outputs/pairs-val3/pairs_eval`.
+- **15:45 GMT+7, the user's decision: validation run cancelled, all-data training instead, judged on public by the
+  user's upload.** Reason given: a kept validation result would need a second ~12 h all-data training. `pairs-val3`
+  deleted after ~18 min (no output). The keep rule above is therefore not applied (no validation run).
+- **Pushed 15:52, RUNNING:** `dngnguyc/lifemate-pairs-full` (acc5, `--hours 12 --dataset dngnguyc/lifemate-asr-text
+  --dataset dngnguyc/lifemate-pairs-v2`, `--deadline-hours 11.7`), plan `scripts/plans/pairs_full.json` =
+  `aux_full_a.json` (all data, s2026 GPU0 / s2027 GPU1, side task package-v2, `--max-hours 11.2`) plus `--pairs
+  auto:pairs_v2.jsonl --pair-weight 0.5`, outputs `s2026p`, `s2027p`. Same code build as pairs-val3 (acc5
+  `lifemate-code`, 10 Nov ~15:15). Pairs exist only for non-validation samples (the 386 validation samples train
+  with SFT alone).
+- Chained (background watcher): when COMPLETE, push `public-pairs2` on acc5 (`--from-kernel
+  dngnguyc/lifemate-pairs-full --dataset dngnguyc/lifemate-asr-text`, plan `public_pairs2.json` = `public_aux4.json`
+  settings with the two new adapters: avg5 speech, `--denoise --lookup 10`, two shards). Expected: training ends
+  ~03:30 11 Nov, public file ~04:45. Note for reading the score: two copies, while aux-full4 (68.71) averages four;
+  a matching two-copy no-pairs public run was offered and declined by the user.
+
+## Hearing analysis and ASR plan (10 Nov 2026, ~16:00-17:00 GMT+7, analysis only, no GPU)
+
+User (10 Nov): design an ASR improvement while the pairs run trains; written to `ASR_IMPROVEMENT_PLAN.md` (repo
+root, plain language). Scripts `scripts/hearing_analysis/*.py` (row dumps git-ignored). Numbers on 0012
+(`outputs/notes-aux/aux_eval`), key word = token of a gold argument value, a number word or a time word
+(`asr_eval.normal_tokens`, fillers dropped):
+- By the restated request vs gold: exact 146 (mean 87.0, lost 4.92), only non-key words wrong 164 (70.4, 12.60),
+  key word wrong 76 (44.6, 10.92). Non-key misheard words still matter in part (entity choice from read results, tool
+  verbs: "vendor", "giữ chỗ" -> "ghi chú", "done" -> "thôi").
+- Five OOF readings (exp7, m10, B, s2027, s2028) vs avg5, all 5,036 clips: words where all agree 84 %, correct
+  98.2 % (key 98.8 %); disputed 16 %, correct 62.4 % (key 82.0 %); 2,883 of 3,608 wrong avg5 words (80 %) are in
+  disputed spans.
+- Restatement (denoise first turn): validation key words wrong heard 141 -> restated 132 (fixed 33, broken 24; 18
+  samples only broken: mean 41.4, 2.73 pts). Probe runs (2,318 restated requests, 6 fold models): fixed 121 (75 in
+  another reading, 29 history/profile, 11 read results, 6 guesses), broken 125 (94 right in all 5 readings); 55 of
+  1,924 key-clean requests got a key error from restating.
+- Validation key words wrong after restating (132): wrong in all 5 readings 57 (4.45 pts, first error), right in
+  1-4 readings 49 (3.99), heard right and broken by restating 26 (2.47). Training latest requests: 440 key words
+  wrong in avg5, 207 offered by another reading; of 112 key words no reading hears (1,159 samples), 77 common
+  (>= 10 train occurrences), 22 rare.
+- Readings view (avg5 text + alternatives where readings differ): 1,240 / 1,545 latest requests show one, 3,047
+  spans, +6.6 words mean (p95 +23); earlier turns +2.8.
+- **Plan (details in the file):** Stage 0 oracle (0012 with gold text: all turns / latest only; rule: continue only
+  if all-turns gold >= 76.57); Stage 1 code (view builder, train/infer/solve, simulated views for synth, tests);
+  Stage 3 key-word-weighted continued training of the five speech adapters on acc3 (rule: latest critical_ok
+  >= +2 points, WER interval not above 0, earlier turns not worse by > 0.3); Stage 2 after the 14 Nov reset: the
+  best recipe + view, validation run and all-data run in parallel (rule: mean >= best + 1.0, halves within -1.0,
+  no more repairs, time within limit); Stage 4 package and full public timing. Size 5.14B (5.59B with the full
+  Qwen checkpoint). Nothing launched; waiting for the user's go.
+
+### Stage 0 of the ASR plan: hearing oracle on validation (10 Nov 2026, ~16:55 GMT+7, written before the run)
+
+User (10 Nov): "start stage 0". 0012's m1+m2 soup (attached from `tranbadat/lifemate-notes-aux`) on the 386
+validation samples, 0012's inference settings (`--budget-s 60 --denoise`, plain decoder), plan
+`scripts/plans/oracle_hearing.json`: GPU0 (a) `--transcripts gold` (every turn the said text); GPU1 (b)
+`--transcripts auto:oracle_latest.json` = avg5_train.json with each sample's latest clip replaced by its
+`audio_text` (1,208 of 1,545 latest clips change as strings, 332 of 386 in validation; the 3,491 earlier-turn clips
+keep the avg5 text; private dataset `tranbadat/lifemate-oracle-text`). Each GPU runs all 386 (`--shard 0 --shards 1`).
+Diffed against 0012's eval step: only --transcripts, --out, the adapter path form and the shard split differ.
+- **Rule (from the plan, fixed before the run):** continue to Stage 2 only if (a) >= 76.57 (0012 + 5.0). Reported
+  with it: (b), paired differences vs `outputs/notes-aux/aux_eval` (bootstrap as `compare_dpo.py`), halves, batches
+  A/B/C, samples that flip, and the restated-request key-word counts with clean input.
+- 17:00-17:18: every dataset upload to main hung before sending data (code `kg.py code` stuck at 0 % twice plus one
+  4-minute-capped retry; `lifemate-oracle-text` create stuck after ~7 KB), while API calls, kaggle.com and
+  storage.googleapis.com answered normally; the stuck CLI processes were ended. Changed: (a) runs alone now with
+  main's existing code (`tranbadat/lifemate-code` 10:03 build; `infer.py` unchanged since commit 5851dc4, 09:38) and
+  no extra dataset, split over both GPUs (`scripts/plans/oracle_all.json`, shards 0/1 of 2); (b) runs later when
+  uploads work. The rule above uses (a) only, so the decision is unchanged.
+- **Result (a), `tranbadat/lifemate-stage0-oracle` (17:18-17:47, 2x T4 shards), `outputs/stage0-oracle/oracle_all`,
+  report `scripts/hearing_analysis/stage0_report.py` -> `outputs/stage0-oracle/stage0_report.json`:**
+  every-turn gold **79.46 vs 0012 71.57: +7.90 (95 % +4.71..+11.23)**, wins 50 (+10.34 pts) / losses 16 (-2.45 pts);
+  random half 80.77 vs 76.97 (+3.80, -0.04..+7.81), held-out apps 78.02 vs 65.63 (**+12.39**, +7.42..+17.72);
+  batch A +6.21, B +7.99, C +8.35. Repairs 3 (0012: 7), abnormal stops 0. **Rule: 79.46 >= 76.57 -> continue to
+  Stage 2.**
+  - By the latest request as heard (avg5 vs gold, normalised, fillers dropped): heard exactly n=124 -0.02 pts (sanity:
+    no change); only non-key words misheard n=179 70.93 -> 76.71 (+2.68 pts of the mean); a key word misheard n=83
+    49.36 -> 73.69 (+5.23 pts). So non-key words carry about a third of the pool (entity choice, verbs).
+  - By earlier turns: no earlier turns n=114 +3.23 pts (latest-only effect there); an earlier turn misheard n=200
+    +4.71 pts (latest + earlier, separated by (b)); earlier turns heard exactly n=72 -0.04.
+  - Restated request with gold input: exact 350/386 (with avg5 input 146/386); key words changed 13 in 11 samples. With
+    clean input the denoise step mostly copies, so the breaks with avg5 input come from distrust of noisy input.
+  - The 16 losses are input-change flips, not hearing: 4 stopped earlier (train_0234 took the other branch of an
+    if-request), 5 same tools with different arguments (train_0770 note content with extra said words that the label
+    omits; train_1264 "ba giờ" -> 03:00 instead of 15:00), 2 asked instead of acting, 3 extra calls, 2 other tools.
+  - Measured pool 7.9 is about half the earlier regression estimate (~17): the correlational estimates overstated it.
+    The view's upper bound (2.5 breaks + 4.0 choosable = 6.5) stays inside it; realistic +1.5..+3.5 unchanged.
+- 17:50: the upload hang was IPv6: the CLI's connection to Google storage (2404:6800:4004::/48) sat in SYN_SENT with 9
+  SYN retransmits; www.kaggle.com and api.kaggle.com are IPv4 only, so API calls and kernel pushes kept working and
+  `curl` (happy eyeballs) hid it. Fix: `scripts/ipv4/sitecustomize.py` (getaddrinfo -> AF_INET) on the CLI's
+  PYTHONPATH, now set by `kg.py` for every CLI call. With it `lifemate-oracle-text` uploaded on the first try (17:52)
+  and (b) was pushed as `tranbadat/lifemate-stage0-latest` (plan `scripts/plans/oracle_latest.json`, 2 shards).
+
+### Stage 1 of the ASR plan: the readings view in code (10 Nov 2026, 18:00-18:30 GMT+7, no GPU)
+
+Stage 0 passed its rule, so per the plan Stage 1 started.
+- `src/lifemate/view.py`: `build(main, others)` = main reading (avg5) with `{main option|other options}` where the other
+  readings disagree. Tokens via `asr_eval.normal_tokens` per surface word, discourse particles ignored (`IGNORED`, a
+  subset of build_pairs.FILLERS: words like đi/với/là/cái/này/đó stay meaningful); each reading aligned to the main one
+  (difflib); dropped/added words take the neighbouring token; spans expanded to whole surface words and merged when
+  they overlap or touch; options = main first, then by count; caps 6 spans (most disputed kept), 4 options, 6 words;
+  a reading with no tokens or similarity < 0.5 is left out. Agreement -> the main text unchanged (tested).
+- `view.ReadingsBank`: views for texts without audio (synthetic conversations) replay, per said word, the outcome
+  pattern of the six readings on a real occurrence of that word; unseen words take a random rare word's pattern with
+  blurred spellings. Built in train.py from the training items only (holdout excluded).
+- Wiring: `--transcripts view:MAIN,OTHER,...` in `infer.load_transcripts` (train and infer), `infer.load_readings`;
+  train.py builds the bank for `--synth` in view mode (own random stream, seed + 17), else ConfusionNoise as before;
+  `solve.py --view` builds the view from the `--asr` readings (first = main). 110 tests pass (8 new in test_view.py).
+- `scripts/hearing_analysis/view_check.py` -> `view_check.json`:
+
+  | views | clips with braces | spans/clip | extra words | words in braces | right in braces | right outside | brace: main right | brace: other right |
+  |---|---|---|---|---|---|---|---|---|
+  | real train, latest (1,545) | 80.5 % | 1.91 | 2.9 (p95 13) | 14.6 % | 66.6 % | 98.1 % | 55.6 % | 18.3 % |
+  | real train, earlier (3,491) | 54.5 % | 0.86 | 1.2 (p95 7) | 13.3 % | 65.3 % | 98.2 % | 54.0 % | 21.3 % |
+  | public, all clips (1,933; full models) | 65.1 % | 1.35 | 2.2 (p95 11) | - | - | - | - | - |
+  | real validation, latest (386) | 85.5 % | 2.03 | 3.3 | 15.5 % | 64.7 % | 97.6 % | 53.4 % | 17.3 % |
+  | bank-simulated validation, latest (bank from non-validation clips) | 93.0 % | 2.60 | 2.3 | 17.2 % | 67.2 % | 98.5 % | 54.2 % | 22.7 % |
+  | independent confusion noise, latest | 96.9 % | 3.69 | 4.1 | 26.4 % | 81.5 % | 99.6 % | 70.0 % | 27.5 % |
+
+  The bank reproduces the real views (earlier turns likewise); independent noise draws (the first simulation, copy
+  rate 0.6-0.8, also tried) made braces too easy (right word offered in ~38 % of braces vs 18 % real).
+- Stage 2 plans written (not launched; after the 14 Nov 07:00 reset): `view_val.json` (= notes_aux_folds.json with
+  `--transcripts view:auto:avg5_train.json,auto:medium_train.json,auto:medium10_train.json,auto:b_train.json,auto:s2027_train.json,auto:s2028_train.json`
+  in train and infer; outputs v1, v2, view_eval), `view_full.json` (= aux_full_a.json + the view; v2026, v2027),
+  `public_view2.json` (public views from the all-data readings). Readings staged in `outputs/readings/` (12 files,
+  unique names, 5 MB) for a `lifemate-readings` dataset; attach it without lifemate-asr-text so `auto:` names are unique.
+
+### Stage 0 (b), the latest-only view, and the six-reading bench (10 Nov 2026, 18:25-18:45 GMT+7)
+
+- **Result (b), `tranbadat/lifemate-stage0-latest`** (17:53-18:24, `outputs/stage0-latest/oracle_latest`): only the
+  latest request's text is the said text, earlier turns stay avg5: **79.78 vs 0012 71.57: +8.21 (95 % +5.07..+11.49)**,
+  wins 52 / losses 14; random +4.37 (+0.54..+8.41), held-out apps +12.43; batch A +7.91, B +7.19, C +9.03. Latest
+  heard exactly -0.26 (1 loss), key word misheard +5.30, only other words +3.17. Restated request exact 351/386.
+  (a) - (b) = -0.32 pts: a perfect hearing of earlier turns adds nothing; the whole hearing pool is the latest request.
+- **Change to Stage 1 (from (b)):** braces on the latest request only; earlier turns keep the main (avg5) reading.
+  `infer.load_transcripts(spec, latest)` (infer passes the items' latest clips; train passes the training items'),
+  synthetic conversations get `bank.view` on the latest request and `bank.readings(...)[0]` elsewhere, `solve.py
+  --view` braces only `audio[-1]`. Braces in 1,244 of 5,036 clips; prompt growth on 300 real conversations mean
+  +16.4 tokens (all turns: +31.7), p95 +44, max +81. At answer time only the latest clip needs the five extra passes.
+  New test (test_view.py, 9 tests); 111 tests pass.
+- **Stage 4 code:** `asr.WhisperReadings` = one Whisper base with the five adapters loaded unmerged (PEFT named
+  adapters r0-r4); main reading = all five active, each at 1/5 of its scale (= the mean of the deltas, what
+  merge_mean merges), then each alone; log-mel computed once per batch for the six passes. `lifemate/view_bench.py`
+  times every public request (all its clips, batch 8, as solve.py) with the six readings and with the merged average
+  (asr.Whisper "a+b+..."), and saves all readings. A local CPU check was not possible (only PhoWhisper-medium's config
+  is cached here). Code uploaded to acc3 (18:30, build "readings view (stage 1) + six-reading speech bench"); plan
+  `scripts/plans/view_bench.json`, input `chmchm1201/lifemate-asr-avg5-full`. `view-bench` sat QUEUED (user: delete
+  and retry), deleted; `chmchm1201/lifemate-view-bench2` RUNNING 18:36 (retry loop `retry_fast.sh`: 2-minute queue
+  check). The bench gives six readings to every clip, an upper bound for the latest-only package.
+  `scripts/hearing_analysis/bench_report.py` compares timing and readings (answer-time vs saved) when it is collected.
+
+### Six-reading bench v2 result, redesign, machine restart (10 Nov 2026, 21:40-22:00 GMT+7)
+
+- **`chmchm1201/lifemate-view-bench2` (acc3, 18:36-19:20): stopped at its 42-min deadline, no files saved** (results
+  were written only at the end). Log lines (T4, all clips of a request, batch 8): readings model (one base, five
+  unmerged PEFT adapters: an averaged pass with all five active at 1/5, then each alone) **16.95 / 25.01 / 45.78 /
+  28.73 s** against the merged averaged model **0.94 / 1.29 / 2.46 / 1.52 s**: 18-19x, where six passes would be 6x.
+  Cause: decoding is kernel-launch bound at these batch sizes, and every unmerged LoRA layer adds several small
+  kernels per adapter per step (five active adapters in the averaged pass). Parameters: 0.937B (base + five
+  adapters) vs 0.764B. Verdict: unmerged adapters are unusable under the 30 s limit.
+- **Redesign (`asr.AdapterSwap`, `asr.WhisperReadings`):** the main reading from today's merged averaged model
+  (`Whisper(name, "a+b+...")`, unchanged), the five single readings of the latest request from one more base copy
+  whose LoRA target weights are reset from a saved copy and given one adapter: `W = W0 + (B @ A) * scaling`, PEFT's
+  merge operation, so each single pass runs at merged speed. Test `tests/test_adapter_swap.py`: weights equal
+  `merge_adapters(base, [adapter k])` bit for bit in float32 and with float16 weights, after switching back and forth
+  (no drift). GPU memory: two models + W0 copy of the target weights + float32 factors, about 5.2 GB (today 1.5 GB).
+  Distinct parameters unchanged (0.937B). 113 tests pass. `view_bench.py` v3: per request `main_s` (today's step)
+  and `singles_s` (five single readings of the latest clip, switches included), results rewritten every 20 samples,
+  GPU memory and switch time recorded; CPU smoke run on a tiny random Whisper with five random adapters passed.
+  `bench_report.py` rewritten for it. Code uploaded to acc3 (21:53); `chmchm1201/lifemate-view-bench3` pushed
+  (`--hours 1.0`, deadline 0.85 h).
+- **Machine restart at 21:39:43** cleared /tmp (the scratchpad scripts) and killed both watchers (view-bench2 and the
+  pairs-full chain). `pairs-full` itself kept RUNNING on Kaggle. The queue-retry helper now lives in the repo:
+  `scripts/retry_push.sh ACCOUNT OWNER BASE "OPTIONS" PLAN DEADLINE` (retries as BASE-r2, BASE-r3, ...). The
+  pairs-full watcher was rebuilt and restarted (21:52): on COMPLETE it pushes `public-pairs2` with the settings
+  above (`--hours 2 --from-kernel dngnguyc/lifemate-pairs-full --dataset dngnguyc/lifemate-asr-text`, deadline 1.6 h),
+  waits for it and collects it.
+
+### Stage 3 screen: hard-example speech training on exp7 (10 Nov 2026, 22:00-22:15 GMT+7; rule fixed before the run)
+
+- **Code (`asr_train.py`):** `--init-adapter` continues an adapter (`{fold}` = the held-out fold); `--key-weight W`
+  counts the tokens of key words W times (weighted mean of the token losses, equal to the model's own loss with unit
+  weights); `--key-repeat N --key-oof F` puts training clips whose reading in F got a key word wrong N times into each
+  epoch. Key words = `keyword_gain`'s: words of the arguments of the conversation's calls (ids skipped), number and time
+  words, digits. Tests `tests/test_asr_keys.py` (4).
+- **Counts (local, exp7 out-of-fold `medium_train.json`):** key words 18,512 of 72,063 words, in 4,219 of 5,036
+  clips; 1,076 clips misheard a key word (464 of 1,545 latest requests); per fold 700 / 726 / 726 training clips
+  repeated (+21 % per epoch: 3,995 / 4,129 / 4,100 clips).
+- **Run:** each exp7 fold adapter (`asr_medium/fold{k}/best`, trained without fold k) continues one epoch at lr 1e-4
+  (exp7: 3e-4, 5 epochs) with `--key-weight 3 --key-repeat 2`; the held-out fold is then transcribed by its new
+  adapter (same folds, seed 2026). Plan `scripts/plans/stage3_screen.json` (GPU0 folds 0 and 2, GPU1 fold 1), inputs
+  `chmchm1201/lifemate-asr-avg` (fold adapters) and `chmchm1201/lifemate-asr-exp7` (`medium_train.json`).
+- **Rule (screen):** `python -m lifemate.asr_compare outputs/exp7/asr_medium/medium_train.json <new> --rounds 2000`:
+  1. latest requests (1,545): `critical_ok` up by at least 2.0 points;
+  2. latest requests: the 95 % interval of the WER change not entirely above 0;
+  3. earlier turns (3,491): WER change at most +0.3 points.
+  Pass: the other four models (m10, B, s2027, s2028) get the same training (folds and all-data) and every reading is
+  remade; that stage adds a fourth condition, the share of the main reading's misheard key words offered in a brace
+  does not drop. Reported, not deciding: names / English words / numbers, `keyword_gain` on the 386 validation
+  requests, and the brace share with exp7's new readings in place of the old.
+- **Pushed:** code to acc3 at 22:12 (117 tests pass); `chmchm1201/lifemate-stage3-screen` RUNNING 22:14 (`--hours 1.3`,
+  deadline 1.15 h). Report: `scripts/hearing_analysis/stage3_report.py outputs/stage3-screen/s3` (checked on the old
+  readings standing in for new: 73.9 / 9.21 % reproduced; brace share today 214 of 629 = 34.0 %). The watcher
+  collects JSON and log files only (no adapters).
+- **Result (`chmchm1201/lifemate-stage3-screen`, 22:14-22:58, every step exit 0: 21.4 / 17.9 / 22.0 min; peak 3.8 GB):**
+  400-clip WER per fold before/after the epoch 8.05 → 8.72, 10.14 → 10.31, 8.36 → 8.32. Training loss from the first
+  logged steps 0.025-0.03: each fold model had already fit these clips over 5 epochs, so the clips misheard by
+  held-out models are not hard for it. `stage3_report.py` (rows `outputs/stage3-screen/s3/compare_vs_exp7.json`):
+
+  | Slice | WER exp7 → new (95 %) | key terms right (`critical_ok`) | names | English | numbers | exact +/- |
+  |---|---|---|---|---|---|---|
+  | latest requests (1,545) | 9.21 → 9.43, +0.22 (-0.01, +0.43) | 73.9 → 74.4 | 88.2 → 88.7 | 74.8 → 74.6 | 98.4 → 97.5 | +53 / -50 |
+  | earlier turns (3,491) | 8.55 → 8.58, +0.03 (-0.22, +0.28) | 81.0 → 81.9 | 84.0 → 85.2 | 81.4 → 81.5 | 96.2 → 95.2 | +134 / -141 |
+  | latest, validation 386 | 10.66 → 10.72, +0.06 (-0.40, +0.53) | 67.6 → 70.5 | 85.4 → 89.4 | 69.2 → 70.0 | 95.2 → 93.5 | +8 / -8 |
+  | latest, held-out apps 184 | 10.60 → 10.49 | 66.7 → 71.7 | 87.4 → 90.5 | 71.6 → 74.3 | 80.0 → 80.0 | +3 / -4 |
+
+  `keyword_gain` (386): predicted +0.11 (-0.34, +0.58); key 124 → 115, other 188 → 198. Brace share 214 → 221 of 629
+  (34.0 → 35.1 %).
+- **Decision by the rule: FAIL (condition 1: +0.5 against +2.0); Stage 3 dropped.** Stage 2 uses today's readings.
+  Not pursued: key-word weights from the start of training (the weights would shape all 5 epochs), about 3 GPU-h for
+  exp7's folds alone and about 20 GPU-h for five models with folds and all-data copies, for an expected +0.3 to +1.
+
+### Six-reading bench v3 result and lookup decoding (10 Nov 2026, 22:50-23:10 GMT+7)
+
+- **`chmchm1201/lifemate-view-bench3-r2` (acc3, 21:58-22:50; deadline reached after 602 of 634 requests, files
+  saved every 20):** load 195 s; GPU memory 4.81 GB after load, peak 5.34 / 5.51 GB; a weight switch 0.08 s. T4
+  seconds per request: today's step (averaged model, every clip) mean 1.81, p95 2.96, max 4.13; the five single
+  readings of the latest clip (switches included) mean **7.41**, p95 12.92, max 18.75; in all mean 9.23, max 22.88.
+  Each single pass costs about as much as the whole main pass: plain decoding takes one decoder pass per token, and
+  the latest request is the longest clip of a sample. Main reading = saved avg5 reading on 1,483 of 1,573 clips
+  (94.3 %; the saved ones were decoded in batches of 16 across the split, these per request); single readings =
+  saved on 577-585 of 602 latest clips; view = view from saved readings on 522 of 602; braces 520 vs 521.
+- **Change: single readings decoded with the main reading as draft (`asr.lookup_decode`).** One clip at a time; each
+  decoder pass checks up to 24 guessed tokens (the main reading's tokens after the decoded tail's latest n-gram,
+  `DraftAligner`), keeps them up to the first mismatch, adds that position's greedy token, and cuts the rejected
+  guesses from the self-attention cache. Same tokens as plain greedy decoding up to float16 near-ties. Tests
+  `tests/test_lookup_decode.py`: equal tokens for a right, a one-wrong, an empty, a shifted and a random draft; a right
+  draft takes at most 2 passes. `Whisper.transcribe_ids` returns the main reading's tokens for the drafts. 119 tests
+  pass. `view_bench.py` records passes per request; `bench_report.py OUT [EARLIER]` compares the single readings with
+  v3's plain ones. Code uploaded to acc3 23:05; `chmchm1201/lifemate-view-bench4` pushed (`--hours 0.8`, deadline 0.6 h).
+- **Result, `chmchm1201/lifemate-view-bench4` (acc3, 22:57-23:19, both shards exit 0, all 634 requests;
+  `outputs/view-bench4/view_bench`):** load 99 s; GPU 4.81 GB after load, peak 5.34 / 5.51 GB; switch 0.08 s. T4
+  seconds per request: main step mean 1.82, p95 3.04, max 4.28; five single readings of the latest clip mean **1.63**
+  (v3 7.41), p95 3.00 (12.92), max 5.47 (18.75); in all mean 3.45, p95 5.49, max 8.24 (v3 9.23 / 22.88). Decoder passes
+  per single reading: mean 6.8 for 49.1 tokens (plain decoding: 49.1). Single readings = v3's plain ones on 2,980 of
+  3,010 (99.0 %; 574 of 602 latest clips with all five equal); the 30 others differ inside mumbled stretches (fp16
+  near-ties: one clip and 24 tokens per pass here, batches of 16 and one token per pass there). Against the saved
+  readings: main = saved avg5 on 1,826 of 1,933 clips; singles 609-615 of 634; view = view from saved readings on 552
+  of 634 (87.1 %, v3 86.7 %); braces 550 vs 551.
+- **Reading:** the view's speech cost is solved: +1.6 s mean, +5.5 s worst on a T4, about +0.7 / +2.2 s on the A30 at
+  2.5x. The package check (all 634 public requests through Docker, LLM included) is still Stage 4's last step, after
+  Stage 2 keeps. The 13 % of views that differ from the saved ones differ the way two decodings of the same clip do,
+  so training on saved views and answering with fresh ones adds no systematic shift.
+
+### Stage 2 launched on the new account acc6 (10 Nov 2026, 23:10-23:35 GMT+7)
+
+- The user added acc6 (thangnd11, 30 h unused, reset 14 Nov 07:00 GMT+7), so Stage 2 no longer waits for the reset.
+  Quotas read 23:15: main 9.18 h, acc2 6.21, acc3 5.61, acc4 7.80, acc5 9.38, acc6 30.00.
+- acc6 setup (23:15-23:22, `kg.py --account acc6`): `upload lifemate-data data/slim/train+public_test` (slim, no
+  audio, 39 MB), `code` (BUILD 23:21:01 "readings view, lookup-decoded singles"), `upload lifemate-readings
+  outputs/readings` (12 files, 5 MB). First log: 2x Tesla T4, internet (model download), right code build.
+- **(a) validation run `thangnd11/lifemate-view-val`**, RUNNING 23:24: `bash scripts/retry_push.sh acc6 thangnd11
+  view-val "--hours 12 --dataset thangnd11/lifemate-readings" scripts/plans/view_val.json 11.6` (= `kg.py --account
+  acc6 push --hours 12 --dataset thangnd11/lifemate-readings view-val jobs -- --plan "$(tr -d '\n' <
+  scripts/plans/view_val.json)" --deadline-hours 11.6`). 0012's recipe (`notes_aux_folds.json`) with the
+  latest-request view of avg5 + the five single readings in training and validation; log: "braces in 914 of 5036
+  clips" (914 of the 1,159 training requests; earlier turns plain). Expected end about 11:00-11:30 on 11 Nov.
+- **(b) all-data run `thangnd11/lifemate-view-full-r2`** (`view_full.json`, seeds 2026/2027, deadline 11.7, same
+  push options): `view-full` sat QUEUED for 2 min, was deleted, and `-r2` was RUNNING at 23:31 (both runs at once on
+  acc6). A watcher collects its JSON/log files when it ends and pushes `public-view2` from its output (`--hours 2`,
+  deadline 1.6). Expected end about 11:00 on 11 Nov, the public file about 13:00.
+- The base recipe has no pairs: their public result comes about 06:00 on 11 Nov, and the view stays the only change
+  against 0012.
+- **Rule for (a), fixed in ASR_IMPROVEMENT_PLAN.md before the run:** mean >= 72.57 (0012 71.57 + 1.0); neither half
+  (random, held-out apps) below 0012's by more than 1.0; no more broken calls than 0012; time per request within the
+  limit. Side measure: key words broken and fixed by restating. If (a) keeps, (b)'s public file is the second check.
+- acc6 quota: about 23.4 h for (a) and (b), about 1.6 h for the public run.
+- **23:38 the user removed (a):** "remove view val, I will test it direct on public test on web, keep only view full".
+  `kg.py --account acc6 cli kernels delete -y thangnd11/lifemate-view-val` at 23:39 (its watcher stopped); acc6 had
+  used 0.42 h. The view is judged on the public score of (b)'s file (`public-view2`, chained), as the pairs were; the
+  validation rule above no longer applies.
+- Check that the deleted run stopped: acc6 GPU used 0.42 h at 23:39:52 and 0.68 h at 23:55:07, +0.26 h in 0.25 h of
+  wall time, the pace of one session. Only `view-full-r2` counts.
+
+### Run monitoring (11 Nov 2026, from 00:10 GMT+7; the user asked to watch both runs against the 12 h limit)
+
+- Built-in protection, both runs: `train --max-hours 11.2` stops training at the cap and saves (the cosine runs by
+  clock time too, so the learning rate is ~0 at the cap); the adapter is also saved every 100 steps; `jobs
+  --deadline-hours 11.7` stops any step still running, so the kernel ends before Kaggle's 12 h. Kaggle offers no
+  download of a running kernel's files, so nothing can be saved from outside before a run ends.
+- Progress at 00:04: `pairs-full` (training since ~15:54) steps 960 and 860 of 1,314 at 490 min: the first ends at
+  ~671 min, the second is stopped by the cap at ~1,180 steps (~1.8 epochs) at ~03:06; lr 3.4e-5 on both (clock
+  decay); pair contrasts 1,222 attached, 0 skipped; pair_right 0.81-0.88. `view-full-r2` (training since ~23:42)
+  step 40 of 1,314 at 21 min; cap ~10:54, jobs deadline ~11:13, Kaggle limit ~11:31.
+- Monitor (scratchpad `monitor_runs.sh`): every 30 min status + live log of both; alerts on ERROR, Traceback, CUDA
+  error, a failed or skipped step, a deadline stop, a memory restart, or no new step for an hour.
+
+### Pairs all-data run finished; public file ready (11 Nov 2026, 03:10-03:50 GMT+7)
+
+- `dngnguyc/lifemate-pairs-full` COMPLETE 03:10 (`outputs/pairs-full`, logs and metrics only): s2026p 1,314 of 1,314
+  steps, 2.0 epochs, 666 min; s2027p stopped by the 11.2 h cap at 1,183 steps, 1.8 epochs, 672.5 min (clock-decayed
+  lr ~0 at the cap); both `train exit=0`; pair contrasts 1,222 attached, 0 skipped.
+- `dngnguyc/lifemate-public-pairs2` (chained watcher) RUNNING 03:10:57, COMPLETE 03:44 (both shards `infer exit=0`,
+  31.4 / 31.8 min); mean 5.41 s per sample, slowest 13.9 s; 6 repairs.
+- **File for the user's upload: `outputs/public-pairs2/submission_public_pairs2.jsonl`**: 634 rows in public_test
+  order (= final-soup3's), unique ids, 0 format errors, 41 empty call lists (aux-full4 38, final-soup3 38). Final state
+  equal to aux-full4 on 489 of 634 rows (145 differ; aux-full4 vs final-soup3 differed on 114), to final-soup3 on 483.
+- Reading the score (said before): two copies here, four in aux-full4 (68.71); my estimate ~69.0, luck about ±2.
+- **public-pairs2 public score: 64.51** (user upload, 11 Nov 2026): **-4.20 vs aux-full4 (68.71)**, -4.49 vs
+  final-soup3 (69.00); about four times the rough paired SE (~1 point), and far more than two copies vs four can
+  explain. **Decision: pairs inside SFT DROPPED** (ledger 0018_pairs-full, discard).
+- What changed (vs aux-full4's file): it ends by asking the user on **135 of 634** requests (aux-full4 92); calls per
+  request 2.35 -> 2.21 (fewer calls on 74 requests, more on 36); of the 145 requests with another final state, 74 use
+  other tools, 43 the same tools with other argument values, 18 stop earlier, 10 add calls. The same failure as the
+  step-preference DPO run (asks 168 vs 44 on validation): the ask-vs-act pairs were balanced in count (132:131), but
+  the model still moved toward asking. The view-full run has no pairs, so it is unaffected; no combined run.
+- Monitor false alarm 08:24: the status call for the finished `pairs-full` failed (network/API), so the monitor read
+  its log, and the Kaggle CLI's own Tracebacks matched the alert pattern. Fixed (09:35): only `view-full-r2` is
+  watched, a failed Kaggle call skips the cycle (alert only after 2 h of unreadable status), the alert pattern holds
+  training signals only (failed or skipped step, deadline stop, CUDA error, memory restart). Check at 09:33:
+  `view-full-r2` RUNNING, steps 1,120 and 1,160 of 1,314 at 592 min, lr 7e-6, no failure line; the faster copy
+  reaches ~1,314, the other ~1,270 by the cap (~10:54).
+- **Why public-pairs2 dropped (analysis 11 Nov ~10:00; same avg5 transcripts in both files, so hearing is not the
+  cause).** The restated request (first turn before `</think>`; the detail `request` field is the transcript itself):
+  aux-full4 rewrites the transcript on 328 requests (539 edits, 42 with a number/time edit), pairs on 318 (498 edits,
+  45); the two restatements are identical on 447 of 634. Of the 145 requests with another final state, 84 have the
+  identical restatement, so most changes come after it. Main change: **51 requests now end in
+  `sys.ask_missing_info`** where aux-full4 completed the task (8 the other way); in 45 of them the model had already
+  made 1-4 calls and stopped right before the write action (transfer, booking, parking reserve), on requests that
+  state everything needed (public_0083 gold price then transfer, public_0128 alarm + wallet transfer, public_0187
+  flight + parking, public_0199 train + parking). 30 of the 51 have an identical restatement. At roughly half a
+  request's score each, the 51 asks explain about 4 points, most of the -4.20. Likely source: the 117 genuine
+  "acted instead of asking" pairs taught "ask before a money or booking action", and it spread to requests where gold
+  acts. Check for public-view2 (no pairs): ask count against aux-full4's 92.
+
+## Stage 2 all-data view run finished; public file ready (11 Nov 2026, 10:48-11:30 GMT+7)
+
+- `thangnd11/lifemate-view-full-r2` COMPLETE (script end ~10:48, Kaggle COMPLETE ~10:50, 12 h limit was ~11:31):
+  v2026 1,314/1,314 steps (2.0 epochs, 669 min), v2027 1,272/1,314 (1.94 epochs, 672 min, stopped by `--max-hours
+  11.2` with lr already 0); both exit 0, peak 13.03 GB. aux-full4's copies were cut at 1,191-1,296 steps, so
+  training length does not handicap the view model.
+- `thangnd11/lifemate-public-view2` (watcher push 10:50, plan `public_view2.json`: `--adapter
+  auto:v2026/adapter,auto:v2027/adapter` merged 0.5/0.5, view of the six public readings, `--lookup 10`, 2 shards):
+  34.6 / 34.4 min, both exit 0. Merged in final-soup3's id order (scratchpad `check_public_view2.py`):
+  `outputs/public-view2/submission_public_view2.jsonl`, 634 rows, unique ids, keys id/tool_calls/state_hash, no
+  malformed call, 40 empty call lists (aux-full4 38).
+- Against aux-full4's public file: the view (braces) was shown on 551/634 latest requests (83 had five agreeing
+  readings); 0 restatements carry a brace; restatement identical on 276/634; final calls identical on 381/634.
+  Stops: done 531, asked 101, repeat 2 (aux-full4: 537 / 92 / 4, max_steps 1). Ask flips: 25 new asks, 16 dropped,
+  76 shared (pairs-full: 51 new, 8 dropped); 23 of the 25 new asks have a changed restatement, so they follow the
+  hearing, not a general ask bias. Time 5.75 s mean, 14.6 s max per request (T4), 7 repairs.
+- Judged on public by the user (no validation run). Reference aux-full4 68.71 (four copies); a two-copy file starts
+  ~0.5 behind (final1 1 copy 66.68 vs final-soup3 3 copies 69.00). If the view wins: two more view copies on acc6
+  for a four-copy model, then the package (`export_models --asr-view-adapters`; Docker build waits for the user's go).
+- **Public score (user, 11 Nov ~11:45): 69.72 = new best** (+1.01 vs aux-full4 68.71, +0.72 vs final-soup3 69.00),
+  with two copies instead of four. Alone, +1.0 is inside public noise (~±3 for a 634-row public set with 253 rows
+  changed), but it agrees with Stage 0 (hearing holds +7.9 on validation) and asks only churned. **View KEPT**:
+  ledger `0019_view-full2` (keep; now the accepted baseline, LB-only).
+- Prepared, not pushed (waits for the user's go): `scripts/plans/view_full_b.json` (same recipe, seeds 2028/2029,
+  `{out}/v2028`, `{out}/v2029`) for acc6 (17.88 h left, reset 14 Nov 07:00 GMT+7):
+  `bash scripts/retry_push.sh acc6 thangnd11 view-full-b "--hours 12 --dataset thangnd11/lifemate-readings"
+  scripts/plans/view_full_b.json 11.7` (same acc6 code dataset as copies 1-2, so the four copies share code), then
+  `scripts/plans/public_view4.json` (four adapters, 0.25 each) with `--from-kernel thangnd11/lifemate-view-full-r2
+  --from-kernel thangnd11/lifemate-<view-full-b slug> --dataset thangnd11/lifemate-readings`, `--hours 2`, deadline 1.6.
+- User question (11 Nov ~12:00): is the restating step (`--denoise`) removed? No: kept since the user's 2 Nov decision,
+  and the view plan relies on it (section 4: restatement still trained to gold, agreed words copied, choice only inside
+  braces). Public check (word alignment of the restatement against the view, digits/punctuation not normalised):
+  12,941 agreed words and 1,457 brace groups on 634 requests; agreed words changed by the restatement: view model 140
+  (1.08 %) in 99 requests vs aux-full4 234 (1.81 %) in 149 requests (-40 %). Not all changes are errors (number
+  format, context fixes).
+
+## Ablation: what speech changes and the restating step did to the latest request (11 Nov 2026, CPU only)
+
+User request: measure separately how much the speech changes and the Qwen3.5 restating step (`--denoise`) contributed
+to the input text and to the 69.72 file. Script `scripts/hearing_analysis/ablation_69_72.py`, output
+`scripts/hearing_analysis/ablation_69_72.json`. Only saved runs were used; no GPU. Words are compared after
+`normal_tokens` (numbers spelled out) with fillers dropped. A key word is a gold argument word, a number word or a
+time word. Intervals are paired bootstraps over requests.
+
+**A. Speech only, latest request** (out-of-fold readings; "best pick" means the best option chosen in every brace of
+the view, an upper bound of what the view offers):
+
+| | exp7 single | avg5 (five-copy) | view, best pick |
+|---|---|---|---|
+| WER, 1,545 train | 9.66 | 7.73 (−1.93, −2.22..−1.65) | 4.86 (−2.87 vs avg5) |
+| key words wrong, 1,545 train | 6.60 | 5.12 (−1.48) | 3.15 (−1.97 vs avg5) |
+| WER, validation 386 | 11.40 | 8.99 (−2.41, −3.01..−1.81) | 5.95 (−3.04) |
+| key words wrong, validation | 7.88 | 6.04 (−1.84, −2.75..−0.92) | 3.73 (−2.31) |
+| exact requests, validation | 25.9 % | 32.1 % | 45.9 % |
+
+**B. Restating, validation** (H = heard, R = restated, words of the said text):
+
+| run | H WER | R WER | R − H | fixed | broken | key fixed / broken | score |
+|---|---|---|---|---|---|---|---|
+| soup + exp7 speech | 11.40 | 10.61 | −0.79 (−1.42..−0.15) | 177 | 102 | 41 / 31 | 65.34 |
+| soup + avg5 speech | 8.99 | 8.79 | −0.20 (−0.80..+0.47) | 124 | 93 | 27 / 30 | 66.71 |
+| 0012 + avg5 speech | 8.99 | 8.73 | −0.26 (−0.85..+0.36) | 132 | 85 | 33 / 24 | 71.57 |
+| 0012 + said text | 0.00 | 0.82 | +0.82 (+0.54..+1.14) | 0 | 54 | 0 / 14 | 79.78 |
+
+The restating step helps clearly only on the weaker exp7 input. On avg5 input it fixes about as much as it breaks.
+On perfect input it still changes 54 words (14 key words, 12 requests broken, mean score 31.6). These word counts
+undersell the step: switching it off cost −7.72 on public (next section), so its value is not in the words it edits.
+
+**C. Restating on public, view model (69.72) vs aux-full4 (same recipe, plain avg5 text); no gold:** words that all six
+readings agree on, changed by R: 91 of 11,931 vs 186 (−51 %; requests 63 vs 121). In 1,457 braces R kept the main
+reading 927 vs 1,035 times, took another speech model's reading 273 vs 91 times, and wrote something else 257 vs 331
+times. Whether the picks are right cannot be measured on public. On train out-of-fold views, inside braces the main
+reading is right 55.6 % and another reading 18.3 %.
+
+**D. Score effect of each change, measured on different base models (the effects do not add up exactly):**
+- Five-copy speech, same LLM: validation +1.37 (−1.49..+4.16; soup 65.34 → 66.71); public +2.60 (final1 64.08 → 66.68).
+- Restating on/off: validation +2.91 (−1.10..+6.93), on the early exp9/exp10 model with exp7 speech only.
+  **Measured later the same day on public with the 69.72 model: switching it off gave 62.00 (−7.72)**; see the next
+  section, "Public run with the restating step switched off".
+- View: public only, +1.01 vs aux-full4 (two copies vs four; the copy handicap is ~0.5). No validation run exists
+  (view-val deleted 10 Nov). Public noise for a paired gap is about ±2-3 (estimated from the validation pair spreads,
+  not measured).
+- Ceiling: perfect latest request on 0012 +8.21 (+5.16..+11.47); random half +4.37, unseen-apps half +12.43.
+
+**Gaps, and what would close them:** (1) the view's effect on restating and score with gold text: a view fold model
+on validation (~12 GPU-h); (2) restating off on the current recipe: the same session with a second inference arm where
+the restatement is forced to the main reading (needs a small `solve` change). Not launched. Gap (2) was answered
+instead by the user's public run without `--denoise` (next section: 62.00 vs 69.72); gap (1) stays open.
+
+## Public run with the restating step switched off (11 Nov 2026, 11:59 GMT+7)
+
+User request: switch off the model's rewrite and run the 69.72 inference again, judged on public.
+- `thangnd11/lifemate-public-nodn` (acc6, pushed 11:59 GMT+7), plan `scripts/plans/public_view2_nodn.json` =
+  `public_view2.json` without `--denoise` (out `{out}/public_nodn`). Same adapters (`view-full-r2` v2026 + v2027, 0.5
+  each), same six public readings and view, `--lookup 10`, same acc6 code dataset. No code change: without
+  `--denoise` the first turn opens with the empty think block (`prompts.GEN_PREFIX`), the form every later turn has
+  in training, so the model goes straight to its first call. The first turn never had this form in training.
+- Watcher (scratchpad `watch_slug.sh` + `check_public_nodn.py`) collects it and writes
+  `outputs/public-nodn/submission_public_nodn.jsonl`; checks include view braces copied into call arguments.
+- Judged on the public score against 69.72 (the user's choice; no validation arm). A paired public gap below about
+  ±2-3 is a tie (estimate).
+- **Finished 12:28 GMT+7** (28.9 / 28.0 min, both exit 0). `outputs/public-nodn/submission_public_nodn.jsonl`: 634
+  rows in final-soup3's id order, unique ids, keys id/tool_calls/state_hash, 0 malformed calls. No first turn holds a
+  think block (the rewrite is really off). View text copied into a call value (a brace or bar in an argument
+  string): 0 rows (69.72: 0). The watcher's own brace counts are wrong (they matched JSON braces) and were redone by
+  hand.
+- Against the 69.72 file: final calls identical on 393/634 (69.72 vs aux-full4: 381/634); asks 93 vs 101; empty call
+  lists 27 vs 40; stops done 531, asked 93, repeated call 9 (vs 2), step cap 1; repairs 17 vs 7; time 4.79 s mean
+  (vs 5.75), 14.7 s max per request (T4).
+- **Public score (user, 11 Nov): 62.00 vs 69.72 = −7.72**, far outside public noise (about ±2-3). The rewrite (restating
+  step, `--denoise`) is worth about +7.7 public on the view model; it stays in training, the public runs and the
+  Docker package. Ledger `0020_public-nodn` (discard). This is much more than the word counts showed (fixes ≈
+  breaks on validation): the rewrite matters mostly as the step where the model settles the request (braces,
+  numbers, names) before acting. The +2.9 of 1 Nov (early model) underestimated it.
+- Caveat: this was an inference-only switch on a model trained with the rewrite, so the −7.72 is the rewrite's value
+  plus the cost of a first-turn format the model never saw in training. A model trained without `--denoise` was
+  tested only on 1 Nov (−2.91). Either way the answer is the same: keep the rewrite. Do not test dropping it again.
+
+## Independent review and plan to the private test (11 Nov 2026, finished 13:08 GMT+7, analysis only, no GPU)
+
+User (11 Nov): independent audit, feasibility of 80 public, one methodology; nothing launched. Written to
+`METHODOLOGY_REVIEW.md` (repo root). Script `scripts/review/audit_11nov.py` (CPU, saved runs; public through inputs and
+our outputs only). New plan file `scripts/plans/view_val_diag.json`. Quotas read: main 9.18 h, acc2 6.21, acc3 5.60,
+acc4 7.80, acc5 5.01, acc6 17.39 (reset 14 Nov 07:00 GMT+7).
+- **Audit (0012, 386):** hearing 8.21 / agent 20.22 points; random half 4.4 / 18.7, unseen-apps half 12.4 / 21.9; with
+  perfect text the halves are 81.3 and 78.1. First errors, heard → perfect text: different tool 5.37 → 2.63, read
+  id/name 3.24 → 1.53, write number/date 2.85 → 2.85, optional argument (read) 2.73 → 2.59, (write) 2.20 → 2.16, free
+  text 2.53 → 2.21, ask/act 1.88 → 2.05, no call 1.30 → 0.52. Wrong state 74 samples 19.2 pts → 45 / 11.7; right
+  state with other calls 70 / 9.3 → 67 / 8.6. Needless asks cost 3.72 → 1.64 pts, needless empty answers 5 → 2.
+- **Time spans:** 9 validation requests, 22.2 heard / 37.0 perfect text; 6 in fold training, 0 in `synth_samples.jsonl`
+  and `synth_held.jsonl`; gold `minutes` arguments: 28 validation samples (17 right heard, 20 perfect text), 0 in fold
+  training (they sit in held-out apps). Habit rules (`scripts/eda/post_rules.py`) on 0012: +0.30, 3 samples.
+- **Flips:** best per sample over 16 heard-text validation runs 84.98; 67 samples (12.81 pts) perfect in no run.
+- **Public vs validation:** 0012 at the public batch mix 73.4 (perfect text 81.6) against 67.61 on public. Braces per
+  100 words of the latest request, public (all-data readings) vs train (out-of-fold): A 6.07 vs 4.37, B 10.14 vs 8.90,
+  C 11.00 vs 10.58, so the speech models disagree more on public (the 10 Nov line "fewer braces on public" holds over
+  all clips only). Public batch B ends in an ask 14.0 % (train gold B 4.6 %). 284 public answers call a public-only app.
+- **Feasibility (estimates):** perfect hearing on public ~77-82; 80 public < 3 %; target 71-73.
+- **Plan (rules fixed in the file before any run):** Step 1 view validation twin on acc6 (`view_val.json`, ~10 GPU-h;
+  rule of ASR_IMPROVEMENT_PLAN.md: mean >= 72.57, halves within -1.0, repairs <= 7) + Step 1b perfect-text and
+  plain-text arms; Step 2 time/number drills as a second side task (KEEP: number/date first errors 16 -> <= 10 or
+  `minutes` right >= 22 of 28, mean >= twin - 0.5, halves within -1.0, repairs <= +2, asks <= +10); Step 3 beam
+  hypotheses as more view options, only if hearing loss left after the view >= 4.0 and offered share of misheard key
+  words >= 50 % (today 34.0 %); Step 4 four all-data copies of the highest recipe that passed. One wave after the
+  reset (14 Nov 07:15), twins and all-data copies in parallel; public upload = veto only (< 67.2). Waiting for go.
+- **Later the same day (user: ignore the time limit, how high can it go):** `improve_plan.md` (repo root), plan only.
+  Order: step 0 four-fold cross-validation over the 1,545 samples (fold 0 = today's split; paired noise ~±1.7, estimate)
+  with the view twin as baseline; step 1 hearing (speech model fine-tuned on open dialect speech first, a second
+  speech-model family as a sixth reading, beam hypotheses as options; checks: key terms +2, offered share of misheard
+  key words 34 % -> >= 45 % / >= 55 %); step 2 Gemini-generated conversations on the real training environments, only
+  if Gemini scores >= 82 on the 386 with said text (0012: 79.78), with resume across sessions and a same-steps control;
+  step 3 call-level voting between three models (check: voting vs averaging on 0012's copies); step 4 drills; step 5
+  similar solved examples in the prompt; step 6 final copies. Estimates: validation 79-83, public 75-78, 80 public
+  ~15-20 %, ~450-500 GPU-h. `METHODOLOGY_REVIEW.md` now points to it and marks the rows ruled out by the deadline only.
+
+## Phase 0 of improve_plan.md: four-fold cross-validation and the view baseline (11 Nov 2026, from 15:00 GMT+7)
+
+User's goal: finish phase 0, running independent parts in parallel; if GPU quota runs out, use TPU (re-push up to 5
+times while queued, then wait ~24 h).
+
+**Review of the step as written (about 50 GPU-h → about 38).** The plan counted fold 0 twice (the view twin *is*
+fold 0); the perfect-text / plain-transcript diagnostic now runs in the twin's session instead of its own; every
+evaluation uses `--lookup 10` (decided 8 Nov, missing from `view_val.json`). Not taken: reusing the six random-fold
+copies of the 0012 recipe (`outputs/dpo-fold{1,2,3}`, ~2 GPU-h to score as pairs), because their folds hold out no app
+and the unseen-apps floor would rest on fold 0's 184 samples (±5); one copy per fold (halves every four-fold test;
+two single copies of one recipe differ by ±3.66 on 386, e1 vs e1s2, so four folds of singles ≈ ±1.8, but pair-vs-pair
+noise was never measured and the shipped model is a pair). Dropped from the plan: template conversations for the
+held-out apps (the recipe never had them for fold 0; E2 was dropped 4 Nov), which would have made folds 1-3 a
+different recipe.
+
+**Folds** (`scripts/make_cv_folds.py` → `src/lifemate/folds_cv.json`; `data.id_set("cv:K")` = training holdout,
+`"cvscore:K"` = scored ids, `"cvheld:K"` / `"cvrandom:K"` its two parts; tests `tests/test_cv_folds.py`, 123 pass).
+- Fold 0 = `splits.json` unchanged (184 held-app + 202 random). Folds 1-3 split the other 1,159 the same way: a group
+  of long-tail apps (≤ 45 non-validation gold samples, ≤ 1 in batch A, not called by `synth_samples.jsonl`) is held out
+  by gold calls, plus a random share stratified by batch and call count (seed 2026).
+- A fold-K model also skips every other sample whose gold calls use a group-K app (fold-0 random samples, samples using
+  two groups' apps); those are not scored in fold K.
+- First build held `shopping_list` (fold 1) and `notes` (fold 3), which 15 and 12 template conversations call; rebuilt
+  with template-called apps excluded (test added).
+
+| Fold | Scored (held / random) | Trains on | Notes kept | Held apps |
+|---|---|---|---|---|
+| 0 | 386 (184 / 202) | 1,159 | 1,055 (91 %) | door_lock, fitness, learning, library, package_tracking, subscriptions |
+| 1 | 387 (175 / 212) | 1,105 | 712 (64 %) | appliances, email, home_automation, home_energy, household_chores, loyalty, music, robot_vacuum |
+| 2 | 386 (148 / 238) | 1,122 | 687 (61 %) | bike_rental, fuel_price, maps, medication, news, podcast_radio, video_meeting |
+| 3 | 386 (126 / 260) | 1,088 | 681 (63 %) | calculator, exchange_rate, flights, home_security, lottery, tasks, tv |
+
+Unseen-apps samples over the four folds: 633 (fold 0 alone: 184). Notes cover only the 1,159 non-validation samples, so
+folds 1-3 keep ~62 % side-task coverage against 91 % on fold 0 (paired tests inside a fold are unaffected; Gemini notes
+for the 386 would restore it, about 2.2 USD, waiting for the user).
+
+**Comparison:** `scripts/compare_cv.py "A_fold0,A_fold1,..." "B_fold0,..." --rule` (paired bootstrap resampled within
+each fold; all / held / random / per fold / per batch; step-0 rule: gain ≥ +1.0, lower end > −0.5, unseen apps ≥ −1.0).
+Reproduces `compare_runs.py` on fold 0 (0012 vs 0008: +6.23, [+2.10, +10.15]).
+
+**Fold 0 run** `thangnd11/lifemate-view-cv0` (acc6), RUNNING 15:04 GMT+7, plan `scripts/plans/view_val_cv0.json`
+(= `view_val.json` + `--lookup 10` + the diagnostic chained: GPU0 perfect latest text, GPU1 plain avg5 transcript, all
+386 each), `--hours 12 --dataset thangnd11/lifemate-readings --dataset thangnd11/lifemate-oracle-text`, deadline 11.6 h.
+New dataset `thangnd11/lifemate-oracle-text` (oracle_latest.json, 0.6 MB). Log at 15:15: 6 readings, braces in 914 of
+5,036 clips; 1,716 conversations (1,152 real), 1,055 notes, 1,052 side examples; 1,121 steps, ~0.49 min/step, peak
+13.0 GB → training ends ~00:30, results ~01:30-02:00 Thu 12 Nov.
+- Decision rule (unchanged from METHODOLOGY_REVIEW.md step 1, fixed before the result): mean ≥ 72.57, neither half more
+  than 1.0 below 0012, repairs ≤ 7 → view confirmed and folds 1-3 train the view recipe; 70.57-72.57 → view only if
+  broken key words < 24; below 70.57 → folds 1-3 train the aux-full recipe (0012's).
+
+**Folds 1-3 (after the 14 Nov 07:00 reset, in parallel on acc2 / acc4 / acc5):** plans `scripts/plans/cv{1,2,3}_view.json`
+and `cv{1,2,3}_aux.json` (the fold-0 recipe with `--holdout-file cv:K --drop-held-notes`, scoring `--ids-file
+cvscore:K --lookup 10`), ~8.1-8.3 h training each. `lifemate-readings` uploaded to acc2, acc4, acc5; the new code
+(data.py + folds_cv.json) still has to be uploaded to them before the push.
+- **Notes for the 386 (decision, 11 Nov ~15:40):** the Gemini key has no money left. The user asked whether a Haiku
+  subagent could write them; no: Claude does not write training reasoning (8 Nov safeguard stop, project rule), whichever
+  Claude model. Folds 1-3 run with the existing 1,055 notes (~62 % side-task coverage, fold 0 91 %); comparisons stay
+  paired inside each fold.
+- **Smoke run** `dangvudinh/lifemate-cv1-smoke` (acc2, 15:24-15:31, ~0.15 GPU-h of hours that expire at the reset; plan
+  `scripts/plans/cv1_smoke.json`: 3 training steps + 6 fold-1 samples, view recipe on GPU0, aux recipe on GPU1): all
+  steps exit 0. `cv:1` holdout works on Kaggle: 1,105 training samples, 1,666 conversations (1,102 real), notes of 343
+  held-out samples dropped → 712 notes, 711 side examples; scoring took fold-1 ids only (`cvscore:1`). Scores 0 after 3
+  steps, as expected. The fold 1-3 plans are cleared to run.
+- **Fold 1 started early, view recipe** `tranbadat/lifemate-cv1-view` (main), RUNNING 15:44 GMT+7, plan
+  `scripts/plans/cv1_view_main.json` (= `cv1_view.json` with `train --max-hours 8.5` so scoring fits main's 9.18 h),
+  `--hours 9.15 --dataset tranbadat/lifemate-readings`, deadline 9.0 h. Uses main's hours that expire at the 14 Nov
+  reset: if fold 0 confirms the view, Saturday needs folds 2-3 only; if not, this run is set aside and fold 1 trains the
+  aux recipe on Saturday. Expected ~1,013 steps (~8.3 h at 0.49 min/step, inside the cap; at 0.525 min/step the cap
+  ends it near 970 steps with the cosine finished). `lifemate-readings` and the new code uploaded to main first.
+- TPU not used for phase 0: bf16 vs the T4's fp16, a port of train.py (static shapes, attention backend, loss scaling,
+  copies per chip) and a 10-24 h queue would put a hardware difference into every paired comparison on those folds.
+
+## Weight-space programming (arXiv 2611.09382) applied to the agent (11 Nov 2026, from 16:00 GMT+7)
+
+User's goal: apply the method of Hu et al., "Exploring weight-space programming: capabilities, generalization, and
+limitations" (arXiv 2611.09382, v1 6 Nov 2026) to the current best model; build the validation from
+`METHODOLOGY_REVIEW.md`; aim at 80 public without fitting public.
+
+**What the paper does.** No training: an agent edits a trained model's weights directly (rescaling attention heads or
+MLP parts, sparse column changes, rank-one updates), guided by two tools on development data: generation score and
+teacher-forced log-probabilities. An edit is found on one development batch, confirmed on fresh development data, and
+kept only if it holds; otherwise the original weights stay (6 of their 16 searches kept the original). Gains were large
+on a weak 0.8B model (MATH-500 +29 pp) and small or negative on 9B (math candidate +29.7 dev, −0.35 held-out). Not tested
+on agentic tasks; selection on development data is its own stated risk.
+
+**How it maps here (`src/lifemate/wsp.py`, `infer --edit`, `tests/test_wsp.py`).**
+- Target: the averaged LoRA change of the agent (base + Σ w_k Δ_k). An edit program rescales that change per group of
+  modules: global, kind (attention / MLP), depth third (early 0-10 / mid 11-21 / late 22-31), kind×depth, or one
+  layer. Merged into the base before decoding: no extra parameters, no extra time; the package only needs
+  `export_models` to apply the same program.
+- Edits are programs, not neuron lists, so a program found on one model can be applied to another copy of the same
+  recipe (fold models → all-data model). Neuron-level edits would not transfer between separately trained copies.
+- Teacher-forced tool: `python -m lifemate.wsp tf` reads every gold conversation once per program on the unmerged model
+  and records per sample the gold NLL, the share of gold tokens the model picks itself, and whether it picks all of them.
+- Not taken: rank-one "ask less" steering (the 4 Nov ask-bias logit rule, its closest relative, hurt the random half);
+  attention-head rescaling (no signal pointing at heads; many degrees of freedom on 194 samples).
+
+**Data roles (fixed 11 Nov 16:20, before any score).**
+- Discovery D1 / confirmation D2: the 386 fold-0 samples split 194 / 192 by part and batch
+  (`scripts/wsp/make_wsp_split.py` → `scripts/wsp/wsp_split.json`).
+- Search model: 0012's fold pair (aux recipe, plain avg5 transcript), adapters uploaded as `bach7904/lifemate-aux-fold0`.
+- Test (never used for choosing): the edit program applied to the view-recipe fold models, which are different models:
+  fold 0 `thangnd11/lifemate-view-cv0` (386) and fold 1 `tranbadat/lifemate-cv1-view` (387 fresh samples).
+- Public: one upload of the all-data 69.72 model with the kept program, as a veto only (below 67.2 → revert).
+
+**Wave 1 (acc4, two sessions):**
+- `wsp-alpha0`: generation on all 386 with the global factor α ∈ {1.0, 1.3, 0.85, 1.15, 0.7, 1.5}
+  (`scripts/plans/wsp_alpha_fold0.json`; `--adapter-weights α/2,α/2`, same `--lookup 10`, α = 1.0 rerun in the same
+  session as the paired baseline).
+- `wsp-tf0`: teacher-forced probe of 22 programs on the 386 (`scripts/plans/wsp_tf_fold0.json`, programs in
+  `scripts/wsp/programs_tf1.json`): the six α values (calibration against wave-1 generation), attention / MLP at 1.25
+  and 0.8, each depth third at 1.25 and 0.8, each kind×depth at 1.3.
+
+**Decision rules (fixed before results).**
+1. Calibration: the probe may choose group programs only if, over the six α values, its mean gold NLL on D1 ranks the
+   generation scores on D1 with Spearman ≥ 0.6 and puts the generation-best α within one grid step of the NLL-best.
+   Otherwise group programs are chosen by generation only (at most three, from the probe's per-group direction).
+2. Candidate: a program is a candidate if its D1 generation gain over α = 1.0 is ≥ +1.0.
+3. Confirmation (the paper's step): D2 gain ≥ 0 and 386-sample paired gain ≥ +1.0 with neither held / random half
+   below −1.0, repairs not up by more than 3, asks not up by more than 8. Else the original weights stay (DROP).
+4. Test: the confirmed program on both view fold models, pooled paired gain over 773 samples ≥ +0.7, lower end of the
+   95 % range > −1.0, unseen-apps part ≥ −1.0. Only then the all-data public run.
+5. No second tries: a program that fails 3 or 4 is closed, and its neighbours on the grid are not tried in its place.
+- Fold 1 log at 16:00: 1,105 samples, 1,666 conversations, 712 notes / 711 side examples, 1,011 planned steps,
+  ~0.52 min/step (fold 0: 0.49), peak 12.7 GB. The 8.5 h cap will end training near 980 steps (97 %, cosine finished by
+  time); scoring then has only minutes to spare before the 9.0 h deadline. If it is cut, the adapters are saved and the
+  missing fold-1 samples get scored in a short session after the reset. Watchers: `scripts/watch_kernel.sh` (polls every
+  5 min and survives network errors; `kg.py wait` died on a local DNS failure at 15:51).
+
+**Related research read (11 Nov, while the adapters uploaded) and what it changes.**
+- Takehi et al., "Sparks of weight-space programming" (MIT CSAIL post, 2 Nov 2026), the source of 2611.09382: the one LM
+  edit that worked removed a fault (Qwen3.5-0.8B looping to the token cap; one MLP-written direction subtracted from
+  64 columns in layers 15 and 19); on Gemma 3 270M, whose errors were ordinary reasoning errors, edits did nothing
+  ("could remove an obstacle that hid an ability, but could not add an ability the model lacked"). Nothing larger than
+  0.8B, nothing agentic. For us: weight edits can at best remove behaviour faults (needless asks under mishearing:
+  3.72 pts heard vs 1.64 perfect text; repeated calls), not the reasoning and hearing errors that hold most points.
+- Gradient-free coefficient search: LoraHub (Huang et al., COLM 2024; black-box search of per-module coefficients on
+  few-shot NLL + L1) and evolutionary merging (Akiba et al. 2024, CMA-ES over per-layer coefficients). Same shape as
+  the `wsp tf` probe; both warn that many coefficients make the search unstable → keep the program families small.
+- ExPO (Zheng et al., ICML 2024): extrapolating the fine-tuned delta (α > 1) helped DPO/RLHF models; α is tuned on a
+  dev set like a decoding setting. Supports the α > 1 arms.
+- WiSE-FT (Wortsman et al., CVPR 2022): interpolating toward the base (α < 1) helps under distribution shift (shown for
+  CLIP, not LLMs). Supports the α < 1 arms on the unseen-apps half.
+- Model Stock (Jang et al., ECCV 2024): t = N cos / (1 + (N−1) cos) from the angle between copies. **Measured on 0012's
+  pair (`scripts/wsp/model_stock.py`): cos 0.042 overall (attn 0.035, MLP 0.046; early 0.009, mid 0.041, late 0.070;
+  per module median 0.022), so t = 0.08.** LoRA copies are nearly orthogonal, so Model Stock's thin-shell assumption
+  fails here; t = 0.08 would nearly remove the fine-tune. Not run. It does show each copy carries a large copy-specific
+  part that averaging cancels (the soup halves it per doubling), which fits the measured soup gains.
+- ASA (Wang et al., arXiv 2602.04935) and heading-anchored steering (arXiv 2607.05790): tool intent is linearly
+  decodable from mid-layer activations; unconditional steering trades false calls for missed calls, a probe-gated
+  signed steer avoids that. Matches our 4 Nov ask-bias failure (unconditional). A gated ask/act steer is the one
+  fault-removal edit worth a later wave, only if wave 1 leaves budget; not run now.
+
+**When to edit Qwen's own weights, not only the LoRA change (fixed 11 Nov, before any measurement).** Wave 1 rescales
+only the averaged LoRA change. A direct rank-one edit of base matrices (the paper's actual move) is tried only if all
+four checks pass, each with its evidence logged here:
+1. Fault, not missing ability: in samples that ask (or stop, or repeat a call) where gold acts, the gold action is a
+   near miss under teacher forcing (its first-call tokens rank 2nd or have log-prob within 2 nats of the chosen
+   token) in at least half of them. Hint so far: needless asks 3.72 pts heard vs 1.64 perfect text (0012).
+2. Readable: a linear probe on mid-layer activations at the first-call decision separates "asks, gold acts" from
+   correct asks with held-out AUC ≥ 0.75.
+3. Not already fixed by wave 1: no wave-1 arm cuts needless asks by a third without losing ≥ 1.0 elsewhere (missed
+   asks, wrong calls) on the 386.
+4. Shared: the direction measured on the fold-0 and fold-1 view models has cosine ≥ 0.5.
+Size: the fault covers ≥ 20 samples over the scored folds. Checks 1 (first half) and 3 come free from wave 1; checks
+1, 2 and 4 need one probe run (~1 GPU-h, decision margins + activations). Any failure → base weights stay untouched.
+
+**Change of search model (11 Nov ~16:35, before any score).** The upload of 0012's adapters to acc4 ran at 10-20 KB/s
+over the phone hotspot (23.8 MB sent after ~45 min, 500 ms RTT, retransmits; it would have taken hours) and was
+stopped. acc4 already holds `bach7904/lifemate-fold1-adapters` = `dpo-fold1` f1a/f1b: two copies of the same aux recipe
+as 0012, trained without folds_dpo fold 1 (387 random samples outside the 386) but **with** the 386. So:
+- discovery D1 / confirmation D2 = fold 1 split 195 / 192 by batch (`wsp_split.json["fold1"]`; the fold-0 halves are
+  kept in `["fold0"]` but no longer used for discovery). Fold 1 has no held-out apps, so the unseen-apps floor is only
+  checked at the test stage;
+- test stage is cleaner than planned: the 386 (view-cv0 model) never touched discovery; for CV fold 1 (cv1-view model)
+  only the 244 of its 387 samples outside folds_dpo fold 1 are scored (143 overlap removed) → 630 test samples;
+- plans `scripts/plans/wsp_alpha_dpo1.json`, `wsp_tf_dpo1.json` (same arms and programs as above, `--ids-file fold:1`,
+  `auto:f1a/adapter,auto:f1b/adapter`, avg5 out-of-fold transcripts); analysis `scripts/wsp/analyze.py --split fold1`.
+- Rules 1-5 unchanged, except "neither held / random half below −1.0" in rule 3 reads "random below −1.0" (no held half).
+- Pushes: first pair ERROR in 1 min (kg.py options placed after the name; ~2 min of quota); `wsp-tf1` v2 ERROR in 1 min
+  (inline program list taken for a path, Errno 36; fixed with `wsp.load_programs` + test, code re-uploaded to acc4).
+  `bach7904/lifemate-wsp-alpha1` RUNNING since ~16:40, `wsp-tf1` v3 pushed ~16:50 (machine clock). Progress
+  17:36: probe 6/22 programs (~7.3 min per program per GPU, the six α done); alpha arm 2 of 6 (~28 min per arm, end ~19:45).
+
+**Wave results, fold 1 (11 Nov 19:36 GMT+7).** Sources: `outputs/wsp-alpha1/decision.json` (analyze.py, `--split fold1`),
+`outputs/wsp-tf1/tf/tf.{0,1}.jsonl` (22 programs; the deadline cut `mlp:mid 1.3` at 274/387 and `mlp:late 1.3` at
+193/387 samples, so they are compared on their common samples only).
+
+Generation, global factor α on the dpo-fold1 pair (387 samples, gain vs α=1.0, paired bootstrap 95 %):
+
+| α | D1 | D2 | all | gain D1 [95 %] | gain all [95 %] | asks |
+|---|---|---|---|---|---|---|
+| 0.7 | 72.03 | 65.94 | 69.01 | −1.29 [−4.6, +2.0] | −0.48 [−2.7, +1.7] | 44 |
+| 0.85 | 72.06 | 66.06 | 69.08 | −1.25 [−3.7, +1.0] | −0.41 [−2.0, +1.2] | 46 |
+| **1.0** | 73.31 | 65.61 | 69.49 | — | — | 47 |
+| 1.15 | 72.50 | 66.98 | 69.76 | −0.81 [−2.8, +1.1] | +0.27 [−1.6, +2.2] | 54 |
+| 1.3 | 72.97 | 64.67 | 68.85 | −0.35 [−3.0, +2.3] | −0.64 [−3.0, +1.8] | 57 |
+| 1.5 | 71.00 | 62.90 | 66.98 | −2.31 [−6.3, +1.5] | −2.51 [−5.5, +0.6] | 65 |
+
+Rule 2 (D1 ≥ +1.0): **no α is a candidate**. 0.7-1.3 is flat within noise; 1.5 loses and asks more (65 vs 47 asks).
+
+Rule 1 (calibration): Spearman(generation D1, −NLL) over the six α = 0.600, best α by both = 1.0 → PASS, on the
+boundary (n = 6). Probe, paired NLL change vs unedited on the same samples (% of total gold NLL; negative = better):
+best `late 0.8` −0.50 % [−0.95, −0.04] on D1 / −0.15 % [−0.52, +0.25] on D2; `attn 0.8` −0.16 % / +0.15 %; all
+other 19 programs are worse on D1 (e.g. α 1.15 +2.28 %, `mlp 1.25` +2.91 %, `late 1.25` +1.82 %). For scale, α 0.85
+(+0.31 % NLL) and α 1.15 (+2.28 %) moved generation by −1.25 / −0.81 on D1, so an NLL gain of 0.5 % is far below what
+generation can detect. Reading: the averaged LoRA change already sits at the NLL optimum for every coarse group,
+which matches the Sparks post (edits uncover hidden abilities; they do not add missing ones).
+
+Per rule 1, the probe sends at most three group programs to generation: `late 0.8` and `attn 0.8` (the only two
+better than unedited on D1). Run `bach7904/lifemate-wsp-group1` (acc4, pushed 19:38, plan
+`scripts/plans/wsp_group_dpo1.json`, ~1 h), judged by rules 2-3 against the existing α=1.0 arm. Expected: no
+candidate. If neither passes, WSP on the LoRA change is DROPPED and the base-weight edit is not attempted (its check
+3, "wave 1 didn't fix it cleanly", presumes a fault that wave 1 never located).
+
+### Weight-space edits of the speech model (11 Nov 2026, ~20:05 GMT+7, before any result)
+
+User: "can you apply this method for ASR model as well do it in parallel?" Same method as the LLM wave: the averaged
+LoRA change of the five-copy speech model (PhoWhisper-medium, r32 alpha64 on q/k/v/out_proj and fc1/fc2 in encoder
+and decoder) is rescaled per group before it is merged; no new parameters, same speed.
+
+- **Code.** `wsp` selectors gain the part `enc` / `dec` (also `part:kind`, `part:band`, bands per part's own 24 layers)
+  and the kind `xattn` (decoder cross-attention); fc1/fc2 count as `mlp`. `asr.Whisper(..., edit=)`,
+  `WhisperReadings(..., edit=)` (main reading only) and `asr_ctx_eval --edit`. Tests: `test_whisper_parts_and_kinds`,
+  `test_whisper_edit_scales_exactly_the_selected_part` (alpha/r = 2 as in the real adapters: the empty program equals
+  `merge_adapters`; `{"enc": 0.5, "dec:xattn": 2}` scales exactly 18 / 12 modules and leaves 18 alone). 130 tests pass.
+- **Measurement.** Real decoding, not a probe: each arm decodes all 5,036 train clips out of fold (fold k by the mean
+  of its five fold-k adapters, as `asr_avg5.json` made `avg5_train.json`), plain greedy. Scored by `asr_compare`
+  (normalised WER, critical_ok; bootstrap over whole samples). Speech has many more scored units than the agent
+  (~580 latest requests per half), so a WER change of 0.1-0.2 is measurable, unlike the agent score.
+- **Halves** (`scripts/wsp/make_asr_split.py` → `asr_split.json`, seed 20261112): train samples outside the 386,
+  halved by sample within each speech fold: D1 discover 579, D2 confirm 580 samples. The 386 are the test.
+- **Arms** (`scripts/plans/wsp_asr1.json`, 16, all fixed now): `e_base` {} (drift check: must equal
+  `avg5_train.json`); all ×0.7 / 0.85 / 1.15 / 1.3 / 1.5; enc ×0.8 / 1.25; dec ×0.8 / 1.25; xattn ×0.8 / 1.25; mlp
+  ×0.8 / 1.25; enc:early ×1.25; enc:late ×1.25.
+- **Rules** (`scripts/wsp/analyze_asr.py`): A candidate = D1 latest-request WER change ≤ −0.10 with 95 % upper end < 0.
+  B confirmed = A, D2 latest change ≤ 0, D1+D2 latest upper end < 0, D1+D2 all-turn change ≤ 0, critical_ok not lower,
+  latest change negative in ≥ 2 of 3 folds. If two confirmed arms come from different groups, one product arm runs once
+  under the same rules. C choose the confirmed arm with the best D1+D2 latest change. D test on the 386 (untouched until
+  now): latest change ≤ 0 and critical_ok not lower. E end-to-end: the view-cv0 agent on the 386 with the edited main
+  reading (no drop > 1 point: a no-harm check, since the agent run cannot see a 0.2 WER change), then the all-data
+  public run, veto below 67.2 (the LLM wave's veto). No second tries; failure at any step = speech stays as is.
+- **Expected:** small. Averaging five near-orthogonal copies shrinks each copy's own part to a fifth; an α above 1
+  could undo some of that (ExPO), or the average may already be best, as the LLM wave found.
+- Run `chmchm1201/lifemate-wsp-asr1` (acc3, 5.6 GPU h left), inputs as `asr-avg5` (`lifemate-asr-avg`, kernels
+  `b-synth-s1`, `-s2`, `asr-s2027`, `-s2028`), code build "wsp: speech edits".
+
+**Probe-picked group edits, result (11 Nov 20:19 GMT+7).** `bach7904/lifemate-wsp-group1` complete (387/387 per arm;
+arms copied into `outputs/wsp-alpha1/` and scored by `analyze.py --split fold1`, `decision_group.json`):
+
+| arm | D1 | D2 | all | gain D1 [95 %] | gain D2 | gain all [95 %] | asks |
+|---|---|---|---|---|---|---|---|
+| unedited (α 1.0) | 73.31 | 65.61 | 69.49 | — | — | — | 47 |
+| `late 0.8` | 73.48 | 66.39 | 69.97 | +0.17 [+0.0, +0.5] | +0.78 | +0.47 [−0.1, +1.2] | 46 |
+| `attn 0.8` | 72.80 | 67.19 | 70.01 | −0.51 [−2.6, +1.0] | +1.57 | +0.52 [−0.7, +1.9] | 49 |
+
+Rule 2 (D1 ≥ +1.0): neither is a candidate. **Decision: weight-space edits of the agent's LoRA change DROPPED** (all
+24 generation arms and 22 probe programs: the unedited average is at the optimum within noise). The base-weight edit
+is not attempted (no localised fault found). No second tries, per rule 5. The speech-model wave continues separately.
+
+**Base-weight (Qwen) edit, free checks 1 and 3 (11 Nov ~20:45 GMT+7).** Unedited arm `a1.0` of `wsp-alpha1` (387
+samples) with the probe's `{"all": 1.0}` rows (gold tokens the model would not pick itself, teacher-forced, avg5 text):
+- Check 1 (fault is a near-miss in ≥ half of the failures): 146 failing samples (30.51 points lost per sample on
+  average); 40 have ≤ 2 gold tokens the model would not pick (8.64 points), 52 have 3-5, 51 have 6-15, 3 more. 40/146 =
+  27 % < 50 % → **fails**. (Passing samples also miss tokens: only 72 of 241 match gold exactly, mostly restatement
+  wording, so token counts overstate near-misses if anything.)
+- Check 3 (a wave-1 edit fixes the near-misses without breaking others): a1.5 fixes 12 near-miss failures but breaks
+  23 passing samples; a1.3 8 fixed / 12 broken; late 0.8 0 / 1; 13 of 40 near-misses are fixed by some arm. A global push
+  trades errors, as in the steering papers; a gated push would rest on ~23 fixed against ~23 broken samples of one fold,
+  too few to learn or check a gate (check 4 needs a second fold).
+- **Decision: no base-weight edit.** Proof: the two counts above, from `outputs/wsp-alpha1/*/detail.*.jsonl` and
+  `outputs/wsp-tf1/tf/`.
+
+**Speech edits, result (11 Nov 21:42 GMT+7).** `chmchm1201/lifemate-wsp-asr1` complete, all 16 arms × 3 folds (5,036
+clips each), collected to `outputs/wsp-asr1/`; `analyze_asr.py --base e_base --avg5 ...` → `decision.json`.
+- Drift check: the unedited arm equals `avg5_train.json` on 5,036 / 5,036 clips (the edit path reproduces today's model).
+- Latest-request WER change against unedited (positive = more errors; base 7.12 on D1+D2, 8.53 on the 386):
+
+| arm | D1 [95 %] | D2 | D1+D2 [95 %] | all turns | critical_ok D1+D2 | 386 |
+|---|---|---|---|---|---|---|
+| all 0.7 | +1.19 [+0.73, +1.69] | +0.96 | +1.07 [+0.77, +1.39] | +1.07 | 80.0 → 75.8 | +0.60 |
+| all 0.85 | +0.21 [−0.03, +0.44] | +0.34 | +0.27 [+0.12, +0.42] | +0.29 | 80.0 → 78.8 | +0.22 |
+| all 1.15 | +0.02 [−0.21, +0.22] | +0.22 | +0.11 [−0.03, +0.27] | +0.01 | 80.0 → 81.2 | −0.13 |
+| all 1.3 | +0.40 [+0.11, +0.67] | +0.49 | +0.44 [+0.22, +0.66] | +0.29 | 80.0 → 81.2 | +0.42 |
+| all 1.5 | +1.00 [+0.63, +1.34] | +0.93 | +0.96 [+0.70, +1.23] | +0.82 | 80.0 → 81.0 | +1.11 |
+| enc 0.8 / 1.25 | +0.18 / −0.02 | +0.23 / +0.05 | +0.20 / +0.01 | +0.25 / +0.03 | 78.9 / 81.2 | +0.35 / −0.09 |
+| dec 0.8 / 1.25 | +0.03 / +0.15 | +0.02 / +0.15 | +0.01 / +0.14 | +0.07 / +0.08 | 80.3 / 80.6 | +0.37 / +0.23 |
+| xattn 0.8 / 1.25 | +0.01 / +0.04 | +0.13 / +0.10 | +0.06 / +0.06 | +0.04 / −0.02 | 79.7 / 80.7 | +0.07 / +0.09 |
+| mlp 0.8 / 1.25 | +0.10 / +0.05 | +0.13 / +0.19 | +0.11 / +0.11 | +0.12 / +0.04 | 79.1 / 80.9 | +0.31 / −0.03 |
+| enc:early 1.25 | −0.03 [−0.17, +0.11] | +0.10 | +0.03 | +0.02 | 80.0 | −0.09 |
+| enc:late 1.25 | −0.09 [−0.26, +0.08] | +0.03 | −0.04 | −0.03 | 80.5 | −0.06 |
+
+- Rule A (D1 ≤ −0.10 with upper end < 0): **no candidate**. The best, enc:late 1.25 (−0.09), has an interval across 0
+  and is +0.03 on D2. The global α curve is a bowl with its bottom at 1.0 on both halves.
+- Seen but not acted on (not a pre-set criterion; no second tries): stronger changes (α 1.15-1.5, enc 1.25) raise
+  critical_ok on D1+D2 by about 1 point while total WER rises; on the untouched 386 critical_ok at α 1.15 falls
+  (71.4 → 71.0), so it does not hold up.
+- **Decision: weight-space edits of the speech model DROPPED**; the five-copy average stays as is. Like the agent, the
+  averaged change already sits at the optimum within noise. GPU: ~1.4 h of acc3.
+
+### Decision-level edit: push toward asking (11 Nov ~22:00 GMT+7, before any result)
+
+Why (the paper's working edit removed one behaviour fault; free counts on `wsp-alpha1/a1.0`, 387 fold-1 samples):
+- The agent **acts where gold asks** in 15 samples (3.88 points lost per sample) and asks where gold acts in 6 (1.42);
+  3 Nov's model erred the other way (24 against 7), which is why the old penalty (`--ask-bias 2.0`, ask less) lost
+  on the random half. Speech has no comparable fault: 6 of 5,036 transcripts repeat a word 3+ times, all real digit
+  runs ("không không không").
+- Stronger global settings fix part of it but change everything else: α 1.15 makes 5 of the 15 ask (+1.24 points)
+  and adds 3 needless asks (−0.52), yet totals only +0.27; α 1.5: 8 fixed (+2.02), 12 needless (−1.46).
+- So the edit touches one decision only: a negative `--ask-bias` raises the logit of `sys` where a tool name starts
+  (`Generator.watch`/`pick`; positive values behave exactly as before; test
+  `test_negative_ask_bias_turns_a_close_act_into_an_ask_and_nothing_else`; 131 tests pass). It equals a fixed shift
+  of one output-layer logit at one decision point: no training, no new parameters, no time.
+
+Run `bach7904/lifemate-wsp-ask1` (acc4, 2.55 GPU h left), plan `scripts/plans/wsp_ask_dpo1.json`: the dpo-fold1
+pair, unedited weights, arms `--ask-bias −1.0` and `−2.0`, otherwise the settings of the `a1.0` arm it is compared to.
+Rules (as LLM rules 2-5, with one change written now, for an edit whose purpose is to ask more): the cap "asks up by
+≤ 8" becomes "needless asks (asked where gold acts) up by ≤ 4 on D1+D2". Candidate D1 ≥ +1.0; confirmed: D2 ≥ 0,
+all ≥ +1.0, random ≥ −1.0, repairs ≤ +3. Then the test on the view fold models (386 + 244 samples, pooled ≥ +0.7,
+lower end > −1.0), then one public run as a veto (< 67.2 → revert). Expected at best ≈ +0.7 to +1.0 (the ask part of α
+1.15's effect); 80 is not reachable this way.
+
+**Ask push, result (11 Nov ~23:15 GMT+7).** `bach7904/lifemate-wsp-ask1` complete (387/387 per arm), scored by
+`analyze.py --split fold1` (`outputs/wsp-alpha1/decision_ask.json`; arms copied from `outputs/wsp-ask1/`):
+
+| arm | D1 | D2 | all | gain D1 [95 %] | gain D2 | gain all [95 %] | asks | missed asks fixed | needless asks added | rest |
+|---|---|---|---|---|---|---|---|---|---|---|
+| unedited | 73.31 | 65.61 | 69.49 | — | — | — | 47 | — | — | — |
+| ask bias −1.0 | 72.29 | 67.50 | 69.91 | −1.03 [−2.6, +0.0] | +1.88 | +0.42 [−0.7, +1.7] | 60 | 5/15 (+0.98) | 8 (−0.56) | +0.00 |
+| ask bias −2.0 | 71.43 | 66.05 | 68.76 | −1.88 [−3.9, −0.3] | +0.44 | −0.73 [−2.4, +1.0] | 73 | 6/15 (+1.24) | 20 (−1.81) | −0.16 |
+
+- Rule 2 (D1 ≥ +1.0): neither is a candidate; both also exceed "needless asks ≤ +4" (8 and 20). **DROPPED.**
+- What it shows: the push acts only on the ask decision (−1.0 leaves every other sample's total unchanged, +0.00),
+  but the model cannot tell a missing detail from a present one well enough: each fixed missed ask costs about 1.6
+  needless ones at −1.0 and 3.3 at −2.0. The ceiling of this fault on fold 1 is the 3.88 points of missed asks, and a
+  one-number push recovers +0.42 of it, inside noise. No second try (rule 5).
+
+**Weight-space programming: closing summary.** Agent: 6 global factors, 2 group edits, 2 ask pushes in generation and
+22 probe programs; speech: 16 edits on 5,036 clips. Nothing passed its pre-set rules; best agent arm +0.52 (noise),
+best speech arm −0.04 WER (noise). Base (Qwen) weights: checks 1 and 3 fail. Public best stays 69.72 (0019); nothing
+was uploaded and no model changed. GPU: acc4 ~8 h, acc3 ~1.4 h.
+
+**Phase 0, fold 1 result (12 Nov 00:30 GMT+7, `tranbadat/lifemate-cv1-view`, view recipe).** Both copies trained all
+1,011 steps (494 and 502 min, peak 13.0 GB); scoring took 17-18 min and covered all 387 `cvscore:1` samples, so no
+make-up session is needed. Fold 1 mean **71.63** (unseen apps 58.26, n=175; random 82.67, n=212). This number only
+counts toward the baseline if fold 0 confirms the view recipe (rule above); otherwise fold 1 is re-run with aux.
+
+**Phase 0, fold 0 result and decision (12 Nov 01:21 GMT+7, `thangnd11/lifemate-view-cv0`).** Both copies trained all
+1,121 steps (564 / 551 min); every infer exit 0, all 386 scored in each arm.
+
+| arm (same view-recipe soup) | mean | unseen apps | random | vs 0012 (aux, 71.57) |
+|---|---|---|---|---|
+| readings view (the recipe) | **69.43** | 66.45 | 72.15 | −2.13 [−5.48, +1.11]; random −4.82 [−9.01, −0.86]; unseen +0.82 |
+| plain avg5 transcript | 69.85 | 65.88 | — | +0.42 [−2.08, +2.92] vs the view arm |
+| perfect latest-request text | 79.06 | 74.66 | — | +9.62 [+6.53, +12.95] vs the view arm |
+
+- Rule (fixed before the run): 69.43 < 70.57 → **view recipe NOT confirmed; folds 1-3 train the aux recipe (0012's)**.
+  The 69.72 public of 0019 was not confirmed on validation; the view adds nothing over the plain transcript on the
+  same model (+0.42, noise). Hearing still costs ~9.6 points on this model (perfect text).
+- Fold 1's view run (71.63) is set aside (not part of the baseline); its adapters stay usable as WSP test models.
+- Fold 0 of the four-fold aux baseline = 0012's `outputs/notes-aux/aux_eval` (same recipe; fold-0 notes coverage 91 %).
+- Folds 1-3 aux: quota now too low for a ~10.5 h session on every account (most left: acc6 7.1 h), so all three are
+  pushed in parallel at the Sat 14 Nov 07:05 GMT+7 reset by a background job: `cv1-aux` acc2, `cv2-aux` acc4,
+  `cv3-aux` acc5 (`scripts/plans/cv{1,2,3}_aux.json`, `--hours 12 --dataset OWNER/lifemate-readings`, deadline 11.6;
+  code datasets checked 12 Nov 01:40: contain folds_cv.json, differ from local only by default-off WSP/ask-bias
+  options). TPU not needed: GPU quota after the reset covers it. Results ~Sat 17:30-18:00.
+
+## Cheap checks of improve_plan.md steps 1c and 3 (12 Nov 2026, from 09:30 GMT+7, rules fixed before any run)
+
+The user's go (12 Nov ~09:30): run both checks in parallel on hours that expire at the 14 Nov reset; commit the code.
+The 09:05 machine restart killed the background job that pushes folds 1-3 at the reset (rebuilt below).
+
+### Step 1c: the averaged speech model's runner-up hypotheses as further brace options
+
+- **Check A (from the plan, free):** hearing loss left after the view >= 4.0 points. Fold 0 (12 Nov 01:21): perfect
+  latest text 79.06 against the view 69.43 on the same model, +9.62 → passes; Check B decides.
+- **Code:** `asr.beam_decode` (beam search over one clip, length-normalised log-probability as transformers'
+  `length_penalty=1.0`, stops when `beams` hypotheses finished or at the token limit; `beams=1` = `greedy_decode`;
+  tests `tests/test_beam_decode.py`, 11) and `lifemate.asr_nbest` (each fold's averaged model, the five adapters trained
+  without that fold as for `avg5_train.json`, decodes every latest request of the fold alone: 5 beams, 5 kept, distinct
+  texts; each clip timed on the GPU with the encoder included, as at answer time).
+- **Run:** plan `scripts/plans/nbest_check.json` (GPU0 folds 0 and 2, GPU1 fold 1), acc3, inputs as `asr-avg5`
+  (`chmchm1201/lifemate-asr-avg`, kernels `b-synth-s1`, `-s2`, `asr-s2027`, `-s2028`).
+- **Report:** `scripts/hearing_analysis/nbest_check.py outputs/nbest-check/nbest`. Views keep main = avg5; the new
+  view adds the beam hypotheses to the five single readings as further "others" (same caps: 6 spans, 4 options).
+  Dry run with no new hypotheses reproduces today: 214 of 629 = 34.0 %, 2.9 extra words.
+- **Rule (fixed now), all on the 1,545 latest requests, out-of-fold:** PASS if
+  1. the right word is offered for at least **50 %** of the main reading's misheard key words (today 34.0 %),
+  2. braces add at most **2 x** today's words (today 2.9 per request → at most 5.8),
+  3. the beam decode takes at most **1.5 s** per request on a T4 (mean).
+  If PASS: the agent is retrained on the new views (one fold-0 session, after the reset) and judged by the Step 0 rule;
+  the check alone changes no model. If FAIL: step 1c closed, no second try.
+
+### Step 3: voting between models at answer time
+
+- **Code:** `lifemate.vote`. Three members on one GPU: 0012's soup (the mean delta of m1 and m2 merged, the exact model
+  `infer --adapter m1,m2` runs) and m1 and m2 alone, made as soup ± (delta_m1 − delta_m2)/2 by forward hooks on the
+  LoRA target layers (hooks off = the soup untouched). At every step each member generates its turn; the tidied call
+  two of three propose goes on, with no majority the soup's. Only the chosen call reaches the ToolEnv. Each member's
+  cache is put back after its turn (`snapshot_cache`/`restore_cache`) and the chosen turn is fed to all with the next
+  tail. `infer --vote` (row `vote_trace`: every member's call and the choice per turn). Tests `tests/test_vote.py` (4):
+  hooks give each adapter's logits exactly, the majority rule, and every member's proposal over three turns equals a
+  fresh run of that member on the whole conversation (lookup 0 and 4). Full suite 146 passed.
+- **Run:** plan `scripts/plans/vote_check.json`, acc3, inputs `chmchm1201/lifemate-aux-adapters` (0012's m1/m2, the
+  `notes-aux` fold pair) and `chmchm1201/lifemate-avg5-transcripts` (`avg5_train.json`, sha256 e747cb6b…, the file 0012
+  used). Settings as 0012's `aux_eval` (no `--lookup`, `--denoise`, 386 samples) except `--budget-s 180` instead of 60,
+  so the tripled time never cuts a sample (0012: mean 8.4 s, max 20.2 s).
+- **Report:** `scripts/review/vote_check.py outputs/vote-check/vote_eval` against `outputs/notes-aux/aux_eval`.
+- **Code check (must hold for the result to count):** every sample whose three members agreed at every turn has 0012's
+  exact calls (the soup path is the same, no lookup).
+- **Rule (fixed now):** PASS if the mean gain is at least **+1.0** and neither half (random / held-out apps) is more than
+  1.0 below. PASS → the four-fold test once fold models exist, plus the time guard of improve_plan.md section 5.
+  FAIL → step 3 closed, no second try. Reported, not deciding: seconds per request, asks, turns outvoted.
