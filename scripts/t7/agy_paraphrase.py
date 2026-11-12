@@ -51,14 +51,15 @@ Bắt buộc:
 - Nói tự nhiên như người thật nói với điện thoại: có thể đổi trật tự, đổi từ đệm, thêm/bớt "ơi", "nhé", "giùm"... vừa phải.
 - Một câu, không giải thích, không ngoặc kép.
 
-Trả về JSON: danh sách các đối tượng {"id": ..., "variants": [câu 1, câu 2]} theo đúng thứ tự đầu vào.
+Trả về JSON: {"items": [{"id": ..., "variants": [câu 1, câu 2]}, ...]} theo đúng thứ tự đầu vào.
 
 Danh sách:
 """
-SCHEMA = {"type": "array", "items": {"type": "object", "required": ["id", "variants"],
-                                     "properties": {"id": {"type": "string"},
-                                                    "variants": {"type": "array", "items": {"type": "string"},
-                                                                 "minItems": 2, "maxItems": 2}}}}
+SCHEMA = {"type": "object", "required": ["items"], "properties": {"items": {
+    "type": "array", "items": {"type": "object", "required": ["id", "variants"],
+                               "properties": {"id": {"type": "string"},
+                                              "variants": {"type": "array", "items": {"type": "string"},
+                                                           "minItems": 2, "maxItems": 2}}}}}}
 
 
 def norm(s: str) -> str:
@@ -126,12 +127,23 @@ def parse_reply(stdout: str):
     env = json.loads(stdout[start:stdout.rfind("}") + 1]) if start >= 0 else {}
     if env.get("status") not in (None, "SUCCESS"):
         raise RuntimeError(f"agy status {env.get('status')}: {env.get('error')}")
-    if isinstance(env.get("structured_output"), list):
-        return env["structured_output"], env.get("usage", {})
+    out = env.get("structured_output")
+    if isinstance(out, dict) and isinstance(out.get("items"), list):
+        return out["items"], env.get("usage", {})
+    if isinstance(out, list):
+        return out, env.get("usage", {})
     resp = env.get("response", "")
+    m = re.search(r"\{.*\}", resp, flags=re.S)
+    if m:
+        try:
+            got = json.loads(m.group(0))
+            if isinstance(got.get("items"), list):
+                return got["items"], env.get("usage", {})
+        except json.JSONDecodeError:
+            pass
     m = re.search(r"\[.*\]", resp, flags=re.S)
     if not m:
-        raise RuntimeError(f"no JSON list in the reply: {resp[:200]!r}")
+        raise RuntimeError(f"no JSON answer in the reply: {resp[:200]!r}")
     return json.loads(m.group(0)), env.get("usage", {})
 
 
