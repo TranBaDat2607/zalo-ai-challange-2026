@@ -3858,3 +3858,26 @@ cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 
 - **Pushed 16:19, both RUNNING:** `vhiminh/lifemate-drills-cv1` (acc8), `chngque/lifemate-drills-cv2` (acc9), first
   push each, `--hours 12 --deadline-hours 11.6`. Expected end ~03:30-04:30 13 Nov. If the fold-0 screen DROPs at
   ~00:30, both are stopped.
+
+## Is the agent under-trained? Scan of every agent training run on main and acc2-acc6 (12 Nov 2026, 17:00 GMT+7)
+
+- Kernels listed on all six accounts; every agent training run is collected locally (`outputs/*/*.log`). Training loss
+  by epoch window (scan script in the session scratchpad; main-task loss only for w1-llm / w2-e1e2 / final-soup3, mixed
+  with side-task loss for notes-aux / view-full-r2):
+
+| run | .1-.3 | .3-.5 | .5-.7 | .7-.9 | .9-1 | 1-1.1 | 1.1-1.3 | 1.3-1.5 | 1.5-1.7 | 1.7-1.9 | 1.9-2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| w1-llm (full2) | .190 | .163 | .155 | .128 | .130 | .072 | .062 | .058 | .057 | .054 | .052 |
+| w2-e1e2 (E2) | .180 | .166 | .140 | .116 | .111 | .057 | .058 | .054 | .048 | .047 | .052 |
+| final-soup3 | .208 | .186 | .159 | .148 | .137 | .082 | .075 | .076 | .069 | .068 | .063 |
+| notes-aux (0012) | .372 | .325 | .290 | .263 | .258 | .217 | .198 | .201 | .177 | .160 | .185 |
+| view-full-r2 | .315 | .276 | .261 | .246 | .217 | .186 | .186 | .166 | .141 | .157 | .140 |
+
+- Reading: in epoch 1 each conversation is new, so its loss is an unseen-data loss; it still falls at the end of
+  epoch 1 (.155 → .130). At the start of epoch 2 the loss halves at once (.130 → .072) and then stays flat: the model
+  recalls conversations it has seen once (memorisation), it does not keep learning the task. A third pass would push
+  the seen-data loss down further, with little sign that the unseen-data loss would follow.
+- Validation evidence so far: 0.81 epoch with the rate not decayed (`fold_dn`, 58.08) → 2.0 epochs (62.26 / 62.94 /
+  62.34 over three runs): +4. Never tested above 2 epochs. Speech: 5 → 10 epochs gave 8.87 → 8.71 % WER (saturated).
+- Not yet measured: the slope between 1.0, 1.5 and 2.0 epochs on validation. The 1.0 and 1.5 snapshots of `fold2`
+  are still in `dangvudinh/lifemate-w1-llm`'s output (checked 17:00).
