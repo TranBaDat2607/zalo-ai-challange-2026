@@ -179,6 +179,17 @@ def test_ask_bias_leaves_a_clear_ask_and_other_positions_alone():
     assert _decode_with_bias(elsewhere, 2.0) == ("sys<|im_end|>", 0)
 
 
+def test_negative_ask_bias_turns_a_close_act_into_an_ask_and_nothing_else():
+    """11 Nov: a boost (negative bias) moves a close choice where a tool name starts to sys.ask_missing_info."""
+    close = [_row('{"'), _row("name"), _row('":"'), _row("ew", "sys", margin=1.0), _row(".ask"), _row("<|im_end|>")]
+    assert _decode_with_bias(close, -2.0) == ('{"name":"sys.ask<|im_end|>', 1)
+    assert _decode_with_bias(close, 0.0) == ('{"name":"ew.ask<|im_end|>', 0)
+    clear = [_row('{"'), _row("name"), _row('":"'), _row("ew", "sys", margin=3.0), _row("<|im_end|>")]
+    assert _decode_with_bias(clear, -2.0) == ('{"name":"ew<|im_end|>', 0)
+    elsewhere = [_row("ew", "sys", margin=0.5), _row("<|im_end|>")]  # not where a tool name starts
+    assert _decode_with_bias(elsewhere, -2.0) == ("ew<|im_end|>", 0)
+
+
 def test_schedules_finish_their_decay_at_the_deadline():
     schedule = _load("schedule")
     assert schedule.cosine(0, 10, 100, 1.0) == pytest.approx(0.1)

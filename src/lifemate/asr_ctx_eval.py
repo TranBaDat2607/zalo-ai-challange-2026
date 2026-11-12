@@ -76,6 +76,7 @@ def main(argv=None) -> None:
     ap.add_argument("--folds", type=int, default=3)
     ap.add_argument("--seed", type=int, default=2026, help="the fold assignment of asr_train (exp7: 3 folds, seed 2026)")
     ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--edit", default=None, help="weight-space edit program (lifemate.wsp, JSON) of the averaged change")
     ap.add_argument("--plain-only", action="store_true", help="only the plain pass (no context prompts): {out}/fold{k}_none.json")
     args = ap.parse_args(argv)
     from . import asr
@@ -89,7 +90,7 @@ def main(argv=None) -> None:
     for fold in args.fold:
         adapter = "+".join(resolve_adapter(s) for s in args.adapter.replace("{fold}", str(fold)).split("+"))
         print("fold", fold, "adapter", adapter, flush=True)
-        backend = asr.Whisper(args.model, adapter=adapter)
+        backend = asr.Whisper(args.model, adapter=adapter, edit=args.edit)
         run_fold(backend, fold_clips(items, folds, fold, catalog), Path(root_dir) / "train", out, f"fold{fold}", args.batch_size,
                  args.plain_only)
         del backend
