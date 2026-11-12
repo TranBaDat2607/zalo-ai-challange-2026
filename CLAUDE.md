@@ -67,7 +67,9 @@ audio ─► PhoWhisper-medium + LoRA (asr.py) ─► transcript / readings view
 - **LLM side.** `train.py` (LoRA on Qwen3.5-4B, time-capped schedule `schedule.py`) adds synthetic conversations for
   apps unseen in train (`synth_samples.jsonl`), name masking, and a side task (`--notes-aux notes_v2.jsonl`, notes
   written by Gemini, never by Claude). Several trained copies are averaged at inference (`--adapter a,b`, "soup").
-  `infer.py` decodes greedily with prompt lookup (`--lookup 10`) and handles call parsing, repairs and budgets.
+  Plan 3 stream mode (`--extra`, `lifemate/stream.py`): one pass over new-data rows, each once, shuffled with replay,
+  resumable across sessions (`state.pt`, `--resume auto:NAME`), from `--init-adapter`; `python -m lifemate.ddp train ...`
+  (plan key `"0,1"`) trains one model on both T4s (gloo gradient sum). `infer.py` decodes greedily with prompt lookup (`--lookup 10`) and handles call parsing, repairs and budgets.
 - **Kaggle job runner.** `jobs.py --plan '{"0": [[module, args...]], "1": [...]}'` runs one chain of `lifemate.*`
   modules per GPU; `{out}` expands to the output dir; `auto:NAME` finds a file/adapter from an attached kernel or
   dataset under `/kaggle/input`; `--deadline-hours` stops the kernel before Kaggle's limit. Plans live in
