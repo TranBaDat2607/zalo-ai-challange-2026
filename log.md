@@ -3848,3 +3848,13 @@ cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 
 - **Rule (fixed now):** the four-fold rule of improvment_plan2.md section D judges D *with* the error mix on folds 1-3
   against the cv baselines (`cv1-aux`, `cv2-aux`, `cv3-aux-b`), with fold 0 (fixed mix) as the screen. If fold 0 keeps
   D (00:30) and folds 1-2 then lose, the all-data copies use the fixed mix. A fold-0 DROP stops both fold runs.
+- **Change of timing (16:15):** instead of waiting for folds 1-3 tonight, the fold 1/2 mixes come from 0012's run on
+  the 386 (fold 0), with the samples that also belong to the target fold left out (`error_mix.py --exclude cv:K`;
+  the 386 share 53 samples with fold 1, 28 with fold 2). Still out of fold, one run instead of three; the 5 % floor
+  holds. Mix fold 1: datetime .315, date .227, hh:mm .045, minutes .122, money .045, number .122, id .122 (wrong
+  values 18/13/0/7/0/7/7); fold 2: .292/.240/.045/.154/.045/.103/.120. The all-data mix still uses all four folds.
+  Files `src/lifemate/drills_cv{1,2}.jsonl` (+ `_gate.json` PASS D1-D8, `_mix.json`), 502 / 496 packs of 2,500 drills,
+  verify 0 failures; md5 2233f3b4…, 5fd6d64b…. Code uploaded to acc8 and acc9 (listing checked).
+- **Pushed 16:19, both RUNNING:** `vhiminh/lifemate-drills-cv1` (acc8), `chngque/lifemate-drills-cv2` (acc9), first
+  push each, `--hours 12 --deadline-hours 11.6`. Expected end ~03:30-04:30 13 Nov. If the fold-0 screen DROPs at
+  ~00:30, both are stopped.
