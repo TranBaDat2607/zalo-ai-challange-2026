@@ -3726,3 +3726,42 @@ Time of the beam decode on a T4: mean 1.33 s, p95 2.31 s, max 5.44 s.
   misheard key words, anywhere in some beam's text for 46.4 %, in either for 63.6 % (word anywhere in the text, not
   at its place, so far above what a brace can show). A different model family (step 1b) stays the route for the
   shared mistakes.
+
+### Phase 0 folds 1-3 moved to the new accounts acc7/acc8/acc9 (12 Nov 2026, 10:40-11:06 GMT+7)
+
+- The user added acc7 (datne11), acc8 (vhiminh), acc9 (chngque), each 30.00 GPU h unused (reset 14 Nov 07:00 GMT+7).
+  Other accounts at 11:05: main 0.47, acc2 6.11, acc3 2.90 (vote-check running), acc4 1.93, acc5 5.01, acc6 7.14.
+- Setup 10:41-10:57, one account at a time: `upload lifemate-data data/slim/train+public_test` (slim, no audio),
+  `code` (BUILD stamps 10:42:52 / 10:50:15 / 10:55:12 "phase 0 folds aux recipe"), `upload lifemate-readings
+  outputs/readings`. Check: code listing equals `src/lifemate` file for file (46 files, same sizes, plus BUILD.txt);
+  readings 12 files with local sizes; data listing capped at 201 rows by the API, identical to acc6's slim dataset.
+- Pushed 10:59, all RUNNING: `datne11/lifemate-cv1-aux`, `vhiminh/lifemate-cv2-aux`, `chngque/lifemate-cv3-aux`
+  (`retry_push.sh <acc> <owner> cv<K>-aux "--hours 12 --dataset <owner>/lifemate-readings" scripts/plans/cv<K>_aux.json
+  11.6`). First logs of cv1/cv2: 2x Tesla T4, the new build stamp, both trainings started with `--holdout-file cv:K`.
+- **acc9 has no internet:** cv3's pip step cannot resolve pypi.org (Kaggle turns internet off on accounts without a
+  verified phone), so it cannot download the base models and will fail. Fallback: `scripts/push_at_reset.sh` now
+  pushes only fold 3 (acc5, Sat 14 Nov 07:05); folds 1 and 2 were removed from it. Restarted 11:06.
+- Expected: cv1/cv2 end about 23:00-00:00 GMT+7 tonight.
+- 11:19: the user verified acc9's phone. The internet-less `chngque/lifemate-cv3-aux` (RUNNING, 0.00 GPU h used) was
+  deleted and fold 3 pushed again as `chngque/lifemate-cv3-aux-b` (same command), RUNNING 11:19:38. First log: no pypi
+  errors, 2x Tesla T4, build 10:55:12, both trainings started with `--holdout-file cv:3`. The Saturday fallback
+  (`push_at_reset.sh`) was stopped: all three folds run now, expected end about 23:00-00:30 GMT+7 tonight.
+
+**Step 3 result (12 Nov ~12:00 GMT+7, `chmchm1201/lifemate-vote-check`, acc3).** Both GPUs exit 0 (104.0 and 105.6
+min), all 386 samples. `vote_check.py` (`outputs/vote-check/vote_eval/vote_check.json`) against 0012's `aux_eval`:
+
+| part | vote | soup (0012) | gain [95 %] | vote wins / soup wins |
+|---|---|---|---|---|
+| all 386 | 71.57 | 71.57 | **+0.00** [−1.04, +1.08] | 3 / 4 |
+| random 202 | 77.22 | 76.97 | +0.25 [−0.74, +1.49] | 1 / 1 |
+| held-out apps 184 | 65.36 | 65.63 | −0.27 [−2.17, +1.63] | 2 / 3 |
+
+- Code check passes: 205 samples agreed at every turn, all with 0012's exact calls.
+- Votes over 1,236 turns: all three agree 1,000; soup in a 2-1 majority 169; no majority 52 (soup's turn); soup
+  outvoted 15 (15 samples, net 0.00 points). Asks 45 against 44.
+- Time: mean 31.0 s per request (0012: 8.4 s), p95 51.9 s, max 75.0 s; 202 of 386 over 30 s.
+- Rule: +0.00 < +1.0 → **FAIL. Step 3 DROPPED** (no second try).
+- Why: two seeds of one recipe and their soup are too alike: where they part, the two copies rarely agree against the
+  soup (15 turns), and with no majority the soup decides anyway. The 7.4 flip-prone points measured over 16 runs came
+  from different recipes; voting could only use them with members trained differently, which needs those models
+  first (steps 1 and 2), at 3-4x the time.
