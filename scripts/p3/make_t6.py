@@ -6,18 +6,43 @@ make_synth.py writes requests and app data from the public tool catalog only (no
 and runs the calls through the organisers' simulator, so every result is real (gate G1). A new seed gives new entities,
 numbers, days and phrasings of the same 47 scenarios. Conversations whose request text is already in the bundled
 synth_samples.jsonl (trained by the recipe) or earlier in this file are dropped. Every clip is heard through T2b's
-hearing noise. None of these apps is held out, so the fold-0 file differs only in its noise table (learned without
+hearing noise, after its numbers are written as the speech model writes them (asr_numbers: digits before
+"triệu", "phút", "độ" about as often as avg5 writes them, counts such as "hai vé" in words). None of these apps is held out, so the fold-0 file differs only in its noise table (learned without
 the validation clips).
 """
 import argparse
 import json
 import random
+import re
 import subprocess
 import sys
 
 import common
+from lifemate.drills import DIGIT_SHARE, parse_number, say_number
+
+NUMW = r"(?:không|một|mốt|hai|ba|bốn|tư|năm|lăm|nhăm|sáu|bảy|tám|chín|mười|mươi|trăm|linh|lẻ|chục)"
+UNIT = (r"(?:nghìn|ngàn|triệu|giờ|phút|độ|phần trăm|tiếng|chỗ|vé|cái|chiếc|gói|hộp|khay|ký|kg|chai|lít|lon|lốc|bó|"
+        r"túi|vỉ|quả|trái|hũ|bịch|thùng|cổ phiếu|cuốn|người|đêm|ngày|lần|phần|suất|bộ|đôi|con|xuất)")
+SPAN = re.compile(rf"(?<![\wÀ-ỹ.,])(\d+|{NUMW}(?:\s+{NUMW})*)\s+({UNIT})(?![\wÀ-ỹ])", re.I)
 
 RAW = common.OUT / "t6_raw.jsonl"
+
+
+def asr_numbers(text: str, rng: random.Random) -> str:
+    """Numbers before a unit as the averaged speech model writes them: digits with DIGIT_SHARE[unit] (measured on
+    avg5_train), else words; units outside the table are counts ("hai vé", "ba khay"), which it writes in words."""
+    def one(m):
+        num, unit = m.group(1), m.group(2)
+        try:
+            n = parse_number(num.lower())
+        except Exception:  # noqa: BLE001
+            return m.group(0)
+        if n is None or n >= 1000 or (num.isdigit() and str(n) != num):
+            return m.group(0)
+        share = DIGIT_SHARE.get(unit.lower(), 0.0)
+        said = str(n) if rng.random() < share else (num if not num.isdigit() else say_number(n, rng, unit_follows=True))
+        return f"{said} {unit}"
+    return SPAN.sub(one, text)
 
 
 def main() -> None:
@@ -50,7 +75,7 @@ def main() -> None:
         for r in kept:
             keep = common.protected(r)
             rng = random.Random(f"{args.seed}:{r['id']}")
-            out.append(common.conv("T6", r, {a: common.noisy(t, noise, rng, keep) for a, t in common.prompts.gold_transcripts(r).items()}))
+            out.append(common.conv("T6", r, {a: common.noisy(asr_numbers(t, rng), noise, rng, keep) for a, t in common.prompts.gold_transcripts(r).items()}))
         common.write(f"t6_{name}", out)
 
 
