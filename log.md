@@ -3818,3 +3818,33 @@ cv1 step 120/1,011 (61.5 min), cv2 step 120/1,012 (60.8 min), cv3-b step 80/994 
   were placed after the kernel name). RUNNING; both copies encode the same 1,716 main conversations and 1,052 notes as
   0012, plus 600 drill packs (15.6 % of the main tokens per epoch); 1,271 steps (0012: 1,121). Expected end ~00:00
   13 Nov (training ~10.4 h + scoring ~0.6 h).
+
+### Step 4, folds 1-2: drill types weighted by the model's own errors (12 Nov 2026, 16:30 GMT+7, before any run)
+
+- **Why (user's request):** money and ids are already right 97-100 % of the time (0012 on the 386, right tool
+  called: ids 304/313, money 20/20), date/time 80.6 %, other numbers 76.9 %, minutes 72 %. Equal-effort drills spend
+  training time on what the model already knows.
+- **Method:** `scripts/drills/error_mix.py --out mix.json RUN_DIRS...` counts wrong values per type (datetime, date,
+  hh:mm, minutes = minutes/delay_minutes/hours, money = amount, number = other numbers, id) where the prediction
+  called the gold tool; weight ∝ wrong count, floor 0.05 per type, normalised. `drills.set_mix` maps types to
+  generator families (`CATEGORY_FAMILIES`; datetime = clock .7 / relative .15 / read-then-write .15; money and
+  number are the amount family split by kind). `make_drills.py --holdout cv:K --mix mix.json --n 2500`.
+- **No leakage:** the mix for fold K comes only from the out-of-fold runs of the other folds (fold 1: folds 0, 2, 3;
+  fold 2: folds 0, 1, 3); the all-data mix from all four. The holdout texts are used only for 8-gram rejection, as
+  before. Fold 0 (`drills_fold0.jsonl`, fixed mix) is unchanged and stays the screen.
+- **Generator changes (gate unchanged):** a trial mix from 0012 alone (datetime .29, date .22, hh:mm .05, minutes .14,
+  money .05, number .11, id .14; illustration only) failed on folds 1-2: D2 (amounts < 1,000 / < 10,000 in foreign
+  currency, +3..6-day noon times), D5 (nhé, giúp, digit shares of small types: random draws on ~30 cases), D8 (bare
+  "chủ nhật" on Thu 2026-10-01 read as the Sunday after next in train_0701, gold 2026-10-11). Fixes: currency weight
+  7 -> 15 within money; one more "nhé" in northern endings; digits-or-words by error diffusion per unit
+  (`drills.use_digits`, exact share over a run, random phase); `DIGIT_SHARE["phút"]` .68 -> .58 (pool share .41-.53
+  across folds); helper-word frames in moves, pick-ups and transfers; 2.5 and 3.5 million amounts; bare "chủ nhật"
+  left out of weekday drills and out of the D8 weekday check (train gold reads it both ways). Trial mix now PASSES
+  D1-D8 on folds 0, 1 and 2 (fold 3 still fails D3 money "nghìn" form and D5 triệu; fold 3 is not needed tonight).
+  `drills_fold0.jsonl` was built before these changes and is left as it is.
+- **Runs (planned):** `scripts/plans/drills_cv1.json`, `drills_cv2.json` = the cv1/cv2 baseline plans
+  (`cv1_aux.json`, `cv2_aux.json`) + `--drills drills_cvK.jsonl`, same `--max-hours 10.0`, same scoring
+  (`cvscore:K`, lookup 10), eval dir `drills_eval`. acc8 / acc9 tonight after the folds 1-3 baselines end.
+- **Rule (fixed now):** the four-fold rule of improvment_plan2.md section D judges D *with* the error mix on folds 1-3
+  against the cv baselines (`cv1-aux`, `cv2-aux`, `cv3-aux-b`), with fold 0 (fixed mix) as the screen. If fold 0 keeps
+  D (00:30) and folds 1-2 then lose, the all-data copies use the fixed mix. A fold-0 DROP stops both fold runs.

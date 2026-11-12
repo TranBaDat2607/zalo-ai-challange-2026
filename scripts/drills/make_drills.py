@@ -24,8 +24,11 @@ def main() -> None:
     ap.add_argument("--readings", default=str(REPO / "outputs/readings/avg5_train.json"))
     ap.add_argument("--n", type=int, default=3000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--mix", default=None, help="error-category weights (scripts/drills/error_mix.py); default: FAMILIES")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    if args.mix:
+        drills.set_mix(json.loads(Path(args.mix).read_text())["weights"])
     pool, hold, catalog = drill_gate.load_pool(args.holdout, args.readings)
     avoid = set()
     for r in hold:
@@ -33,7 +36,8 @@ def main() -> None:
             avoid |= drills.ngrams(t)
     packs = drills.generate([r["context"]["current_time"] for r in pool], args.n, args.seed, avoid=avoid)
     report = drill_gate.run_gate(packs, pool, hold, catalog)
-    report["made by"] = {"holdout": args.holdout, "n": args.n, "seed": args.seed}
+    report["made by"] = {"holdout": args.holdout, "n": args.n, "seed": args.seed, "mix": args.mix,
+                         "families": {f.__name__: round(w, 3) for f, w in drills.FAMILIES}}
     out = Path(args.out)
     gate_file = out.with_name(out.stem + "_gate.json")
     gate_file.write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str), encoding="utf-8")

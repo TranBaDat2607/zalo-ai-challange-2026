@@ -64,14 +64,8 @@ def is_num(w: str) -> bool:
 def load_pool(holdout: str, readings_path: str):
     root = Path(os.environ.get("LIFEMATE_DATA", REPO / "train+public_test/train+public_test")) / "train"
     rows = [json.loads(line) for line in open(root / "train.jsonl", encoding="utf-8")]
-    if holdout == "splits":
-        s = json.loads((REPO / "src/lifemate/splits.json").read_text())
-        held = set(s["random"]) | set(s["apps"])
-    elif holdout.startswith("cv:"):
-        folds = json.loads((REPO / "src/lifemate/folds_cv.json").read_text())
-        held = set(folds[holdout[3:]] if isinstance(folds, dict) else folds[int(holdout[3:])])
-    else:
-        raise SystemExit(f"unknown holdout {holdout}")
+    from lifemate import data as ldata
+    held = ldata.id_set(holdout)  # "splits" (fold 0) or "cv:K", the ids train.py holds out
     readings = json.loads(Path(readings_path).read_text(encoding="utf-8"))
     for r in rows:
         r["reading"] = readings.get(r["audio"], "")
@@ -308,7 +302,7 @@ def conventions(pool):
         if len(found) == 1 and ds and not other_day:
             wd = WEEKDAYS[found[0][0]]
             nxt = today + timedelta(days=(wd - today.weekday()) % 7 or 7)
-            if not found[0][1] and wd != today.weekday():
+            if not found[0][1] and wd != today.weekday() and wd != 6:  # the drills never use bare "chủ nhật"
                 weekday.append(nxt in ds)
             elif found[0][1] and wd < today.weekday():
                 monday = today + timedelta(days=7 - today.weekday())
