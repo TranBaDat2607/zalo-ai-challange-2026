@@ -5,6 +5,12 @@ Plan này thay phần lịch thứ Bảy-Chủ nhật của `improvment_plan2.md
 kết quả ~00:30 Thứ Sáu) và bài tập theo lỗi fold 1-2 (`vhiminh/lifemate-drills-cv1`, `chngque/lifemate-drills-cv2`,
 ~03:30-04:30 Thứ Sáu).
 
+**Sửa 12/11 22:00 (thay mục 3-8 bản đầu):** bỏ cách 32 chuỗi mỗi chuỗi học ~16 % dữ liệu rồi soup. Bây giờ mỗi
+tài khoản train **một model trên cả 2 GPU (DDP)**, học **toàn bộ dữ liệu mới một lượt** qua 3 phiên nối tiếp;
+8 tài khoản ra 8 model học cùng dữ liệu, khác seed/thứ tự, rồi soup 8 model trên main. Lý do: soup chỉ đã được chứng
+minh với các bản học cùng dữ liệu (aux-full4); gộp một lần các model học dữ liệu khác nhau suốt hàng nghìn bước làm
+loãng những gì chỉ vài chuỗi học được. Train được kéo đến Thứ Hai 06:00.
+
 ## 1. Vì sao là dữ liệu, không phải train lâu hơn
 
 - Quét loss của mọi lượt train (log.md, 12/11 17:00): trong epoch 1 loss trên mẫu mới vẫn còn giảm (.155 → .130);
@@ -35,20 +41,23 @@ Quy tắc chung cho mọi loại:
 - Mỗi loại có hai bản: **bản fold 0** (bỏ 386 mẫu validation khỏi nguồn, bỏ 6 app bị giữ lại khỏi T3, loại câu trùng
   chuỗi 8 từ với 386 mẫu) cho bước thử Thứ Sáu, và **bản toàn bộ dữ liệu** cho Thứ Bảy.
 
-| Mã | Loại | Cách tạo | Ai làm | Số lượng (bản toàn bộ) |
-|---|---|---|---|---|
-| T1 | Số, giờ, ngày, tiền | Bộ sinh bài tập hiện có (`lifemate.drills`, tỉ lệ theo lỗi `error_mix.py`), hoặc dữ liệu số của bạn chuyển về đúng định dạng gói bài tập | Bạn + Claude | 3.000 gói (15.000 bài) |
-| T2a | Biến thể nghe thật | Mỗi mẫu thật × 4 bản đọc out-of-fold khác (`medium10`, `b`, `s2027`, `s2028` trong `outputs/readings/`; train hiện chỉ dùng `medium`): lỗi nghe thật, đáp án giữ nguyên | Claude | 6.180 |
-| T2b | Nhiễu nghe tổng hợp | Thay từ theo bảng nghe nhầm đo từ 5 bản đọc so với câu gốc (`view.py` đã có ngân hàng lỗi). Không làm hỏng từ nằm trong tham số chính xác, trừ khi dạng đúng có trong ngữ cảnh/danh bạ | Claude | 6.000 |
-| T3 | Chọn đúng tool | (a) Câu thật của train: "tool đầu tiên là gì?" với danh sách app đã cài; (b) cặp tool dễ nhầm trong cùng app, trên 181 tool (147 train + 34 chỉ có ở public), câu sinh từ mẫu câu + mô tả tool. Đáp án = tên tool (+ tham số bắt buộc), dạng `[Bài tập: chỉ ghi tên tool]` | Claude | 2.000 gói |
-| T4 | Hỏi lại khi thiếu | Mẫu thật có giá trị tham số bắt buộc xuất hiện nguyên văn trong câu → xoá cụm đó → đáp án `sys.ask_missing_info(tool, [tham số])`, giữ các lệnh đọc trước đó theo đúng quy ước train (72 % lần hỏi đến sau lệnh khác) | Claude | 1.500 |
-| T5 | Ngoài phạm vi | Bỏ app cần dùng (và các app cùng nhóm: nhắn tin, thanh toán, đặt xe...) khỏi danh sách đã cài → đáp án `[]` | Claude | 600 |
-| T6 | App chỉ có ở public | Mở rộng `make_synth.py` (564 hội thoại hiện có) thêm kịch bản và cách nói, 11 app / 34 tool | Claude | 2.000 |
-| T7 | Diễn đạt lại | Gemini viết lại mỗi câu train 3 kiểu (Bắc/Trung/Nam); tự động loại câu mất giá trị tham số | Bạn (key Gemini) | ~4.500 |
+| Mã | Loại | Cách tạo | Ai làm | Số lượng (bản toàn bộ) | Token |
+|---|---|---|---|---|---|
+| T1 | Số, giờ, ngày, tiền | Bộ sinh bài tập hiện có (`lifemate.drills`, tỉ lệ theo lỗi `error_mix.py`), hoặc dữ liệu số của bạn chuyển về đúng định dạng gói bài tập | Bạn + Claude | 3.000 gói (15.000 bài) | 2,5 M |
+| T2a | Biến thể nghe thật | Mỗi mẫu thật × 4 bản đọc out-of-fold khác (`medium10`, `b`, `s2027`, `s2028` trong `outputs/readings/`; train hiện chỉ dùng `medium`): lỗi nghe thật, đáp án giữ nguyên | Claude | 6.180 | 11,1 M |
+| T2b | Nhiễu nghe tổng hợp | Thay từ theo bảng nghe nhầm đo từ 5 bản đọc so với câu gốc (`view.py` đã có ngân hàng lỗi). Không làm hỏng từ nằm trong tham số chính xác, trừ khi dạng đúng có trong ngữ cảnh/danh bạ | Claude | 3.000 | 5,4 M |
+| T3 | Chọn đúng tool | (a) Câu thật của train: "tool đầu tiên là gì?" với danh sách app đã cài; (b) cặp tool dễ nhầm trong cùng app, trên 181 tool (147 train + 34 chỉ có ở public), câu sinh từ mẫu câu + mô tả tool. Đáp án = tên tool (+ tham số bắt buộc), dạng `[Bài tập: chỉ ghi tên tool]` | Claude | 2.000 gói | 3,0 M |
+| T4 | Hỏi lại khi thiếu | Mẫu thật có giá trị tham số bắt buộc xuất hiện nguyên văn trong câu → xoá cụm đó → đáp án `sys.ask_missing_info(tool, [tham số])`, giữ các lệnh đọc trước đó theo đúng quy ước train (72 % lần hỏi đến sau lệnh khác) | Claude | 1.500 | 2,7 M |
+| T5 | Ngoài phạm vi | Bỏ app cần dùng (và các app cùng nhóm: nhắn tin, thanh toán, đặt xe...) khỏi danh sách đã cài → đáp án `[]` | Claude | 600 | 1,1 M |
+| T6 | App chỉ có ở public | Mở rộng `make_synth.py` (564 hội thoại hiện có) thêm kịch bản và cách nói, 11 app / 34 tool | Claude | 1.800 | 3,2 M |
+| T7 | Diễn đạt lại | Gemini viết lại câu train (Bắc/Trung/Nam); tự động loại câu mất giá trị tham số | Bạn (key Gemini) | 3.000 | 5,4 M |
 
-Tổng ~40.000 mẫu khác nhau. Tỉ lệ T4/T5 thấp hơn tỉ lệ gốc trong train (hỏi lại 14 %, ngoài phạm vi 7,2 %) vì phần
-dữ liệu thật phát lại đã giữ các tỉ lệ đó; không được đẩy model hỏi hoặc từ chối nhiều hơn (bài học WSP: model đang
-hỏi ít, không phải hỏi nhiều).
+Tổng **~21.000 mục train** (16.080 hội thoại + 3.000 gói số + 2.000 gói tool), **≈ 32.000 mẫu** nếu đếm từng bài
+trong gói, **≈ 34 M token**. Con số này do quota quyết định (mục 3): một model 2 GPU trong ~26,5 h train được ~43 M
+token, 20 % dành cho ôn lại mẫu thật, còn ~34 M cho dữ liệu mới, mỗi mục đúng một lần. Làm được nhiều hơn thì phần dư
+thay vào mục yếu nhất (theo gate), không tăng tổng. Tỉ lệ T4/T5 thấp hơn tỉ lệ gốc trong train (hỏi lại 14 %, ngoài
+phạm vi 7,2 %) vì phần ôn lại mẫu thật đã giữ các tỉ lệ đó; không được đẩy model hỏi hoặc từ chối nhiều hơn (bài học
+WSP: model đang hỏi ít, không phải hỏi nhiều).
 
 ### Gate dữ liệu (giống tinh thần D1-D8; không qua thì sửa dữ liệu, không bỏ qua)
 
@@ -62,116 +71,144 @@ hỏi ít, không phải hỏi nhiều).
 | G6 trùng lặp | không trùng nguyên câu + đáp án | 0 |
 | G7 cân bằng (T3) | mỗi tool ≥ 5 câu, không tool nào > 3 % | đạt |
 
-## 3. Cách train: nối tiếp từ model đã kiểm chứng, nhiều chuỗi song song
+## 3. Cách train: mỗi tài khoản một model trên 2 GPU, học hết dữ liệu một lượt
 
-- **Không train lại từ đầu.** Mỗi GPU tiếp tục một adapter có sẵn (`train --init-adapter`, LoRA r32 tải vào làm
-  trọng số train được, AdamW mới, warmup 3 %, đỉnh lr 1e-4 = một nửa lúc đầu, cosine về 0 cuối chặng). Không cần gộp
-  hay nén SVD giữa chừng: chuỗi i tiếp tục chính adapter của nó; soup chỉ tính ở cuối.
-- **Một chặng = 3,0 h train** (~1.440 mẫu mỗi GPU), cố định cho cả bước thử và Thứ Bảy, để bằng chứng của bước thử
-  áp dụng được.
-- **Trộn trong mỗi chặng:** dữ liệu thật phát lại 30 % (+ notes 5 %), T2 25 %, T1 12 %, T3 8 %, T6 8 %, T4 5 %,
-  T7 5 %, T5 2 %. Mỗi chuỗi lấy các lát khác nhau; trong một chuỗi không mẫu mới nào gặp hai lần. T6 ≤ 25 % như đã
-  thống nhất.
+- **Không train lại từ đầu.** Model tiếp tục một adapter có sẵn (`train --init-adapter`, LoRA r32 tải vào làm trọng số
+  train được, AdamW mới, warmup 3 %, đỉnh lr 1e-4 = một nửa lúc đầu, cosine về 0 ở **cuối cả lượt**, không phải cuối
+  phiên).
+- **Hai GPU, một model (DDP).** Mỗi GPU giữ nguyên một bản model (vừa bộ nhớ như hiện nay), xử lý một nửa số mẫu;
+  trước mỗi bước cập nhật hai GPU cộng gradient của LoRA (~244 MB, mỗi ~30 s một lần, không đáng kể). Lô toàn cục giữ
+  **4 mẫu/bước** như công thức đã kiểm chứng (mỗi GPU gom 2). Tốc độ kỳ vọng ~1,9 lần một GPU. Đây không phải "một
+  model trải trên hai T4" (issue #107, đang hoãn).
+- **Nối phiên (resume).** Cuối phiên, và mỗi ~100 bước (~50 phút), lưu adapter + trạng thái AdamW + scaler + bước lịch
+  lr + vị trí trong luồng dữ liệu + trạng thái ngẫu nhiên. Phiên sau gắn output phiên trước **cùng tài khoản**
+  (`--from-kernel`) và chạy tiếp đúng chỗ đó: không warmup lại, không học lại mục cũ. Tổng số bước cố định ngay từ
+  phiên 1. Phiên lỗi chỉ mất phần sau checkpoint gần nhất.
+- **Luồng dữ liệu:** mọi mục mới (bản toàn bộ, mục 2) trộn ngẫu nhiên theo seed của model, mỗi mục đúng một lần;
+  20 % số bước là ôn lại mẫu thật (thật 17 % + notes 3 %). Tỉ lệ các loại theo token: T2a 26 %, T2b 12,5 %, T7 12,5 %,
+  T6 7,5 %, T3 7 %, T4 6,3 %, T1 5,8 %, T5 2,5 %. T6 ≤ 25 % như đã thống nhất.
 - **Điểm xuất phát Thứ Bảy (S0) = aux-full4** (4 bản toàn bộ dữ liệu theo công thức 0012, `dangvudinh/lifemate-
-  aux-full-a/-b`, public 68,71, đang là model Docker). Không dùng 0019 (view, public 69,72) vì view không được xác
-  nhận trên validation (69,43 < 70,57) và bước thử Thứ Sáu đi từ 0012, cùng công thức với aux-full4.
+  aux-full-a/-b`, public 68,71, đang là model Docker); mỗi bản là điểm xuất phát của 2 model. Không dùng 0019 (view,
+  public 69,72) vì view không được xác nhận trên validation (69,43 < 70,57) và bước thử Thứ Sáu đi từ 0012, cùng công
+  thức với aux-full4.
+- **8 model khác nhau ở:** bản xuất phát (4 × 2), seed, thứ tự dữ liệu. Cùng dữ liệu, nên soup cuối giống cách
+  aux-full4 đã thành công: trung bình 8 phần thay đổi ΔW = B·A (`export_models.merge_mean`), cộng vào Qwen gốc thành
+  một model.
 
 Code cần thêm (Claude, CPU, có test):
-1. `train.py`: `--init-adapter DIR`, `--stage-lr`, `--extra FILE:share,...` (trộn theo tỉ lệ bước), `--replay share`.
+1. `train.py`: `--init-adapter DIR`, `--extra FILE,...` (luồng mỗi mục một lần), `--replay share`, DDP (`torchrun`
+   2 tiến trình; `jobs.py` cho một bước chiếm cả 2 GPU), `--resume DIR` (trạng thái đầy đủ như trên), `--total-steps`.
 2. Bộ sinh T2a, T2b, T3, T4, T5, mở rộng T6; `scripts/data_gate.py` cho G1-G7.
-3. Plan theo tài khoản (`scripts/plans/p3_*.json`), mỗi chặng gắn kernel chặng trước của **cùng tài khoản**
-   (`--from-kernel`), nên không phải chuyển adapter giữa các tài khoản trong lúc chạy.
-4. Test: mã hoá mẫu mới khớp `prompts.py`; tải adapter lên model nhỏ trên CPU; lịch lr; trộn đúng tỉ lệ.
+3. Plan theo tài khoản và phiên (`scripts/plans/p3_<acc>_s{1,2,3}.json`) và `scripts/p3_chain.sh`: chờ phiên k xong
+   → push phiên k+1 gắn đúng tên kernel phiên k (kể cả tên `-r2` khi phải push lại vì QUEUED).
+4. Test CPU: DDP 2 tiến trình (gloo, model nhỏ) cho cùng gradient/trọng số như 1 tiến trình với cùng lô; dừng ở bước
+   30 rồi resume đến 60 cho cùng trọng số như chạy thẳng 60; mỗi mục mới xuất hiện đúng một lần qua các phiên; mã hoá
+   mẫu mới khớp `prompts.py`; lịch lr liền qua các phiên.
 
-## 4. Bước thử Thứ Sáu trên fold 0 (bằng chứng trước khi tiêu 240 h)
+## 4. Thứ Sáu: kiểm tra DDP, rồi bước thử trên fold 0 (bằng chứng trước khi tiêu 240 h)
 
-Dùng giờ quota sẽ mất lúc reset. Điểm xuất phát: 2 bản của 0012 (`outputs/aux-adapters-dl/m1`, `m2`, có sẵn trên
-máy; upload bản fp16 ~244 MB lên mỗi tài khoản thử). Mỗi phiên: 2 GPU tiếp tục m1 và m2 3,0 h, rồi soup chấm 386 mẫu
-với đúng cài đặt của 0012 (`avg5_train.json`, budget 60 s, `--denoise`, không lookup). ~3,7 h mỗi phiên.
+Dùng giờ quota tuần này (mất lúc reset 07:00 Thứ Bảy), không đụng 240 h cuối tuần.
 
-| Nhánh | Tài khoản (giờ còn) | Dữ liệu chặng |
+**4a. Kiểm tra DDP (sáng, ~0,5 h quota, tài khoản còn giờ theo `kg.py quota` sáng Thứ Sáu).** Cùng 40 bước, cùng
+seed: 1 GPU so với 2 GPU. Đạt khi: loss từng bước khớp trong 2 %; tốc độ ≥ 1,8 lần; dừng ở bước 20 và resume ở phiên
+thứ hai cho loss liền mạch và trọng số khớp lần chạy thẳng. Không đạt và không sửa được trước 13:00 → dùng phương án
+dự phòng (mục 8).
+
+**4b. Bước thử (chiều).** Thu nhỏ đúng thiết kế Thứ Bảy: 2 bản của 0012 (`outputs/aux-adapters-dl/m1`, `m2`, có sẵn
+trên máy; upload fp16 ~244 MB lên mỗi tài khoản thử) mỗi bản train tiếp 1,5 h DDP trên **cùng một lát dữ liệu**
+(~5 M token, khác thứ tự), rồi soup chấm 386 mẫu với đúng cài đặt của 0012 (`avg5_train.json`, budget 60 s,
+`--denoise`, không lookup). ~4 h mỗi phiên. Bước thử chỉ xem dữ liệu mới có giúp không, chưa phải cả lượt.
+
+| Nhánh | Tài khoản (giờ còn) | Dữ liệu |
 |---|---|---|
 | A | acc6 (7,1 h) | trộn đầy đủ (bản fold 0) |
-| A' | acc5 (5,0 h) | chỉ dữ liệu gốc từ mẫu thật + bài tập số: thật 30 % + T2 + T4 + T5 + T1 (bỏ T3, T6, T7 theo tỉ lệ) |
+| A' | acc5 (5,0 h) | chỉ dữ liệu gốc từ mẫu thật + bài tập số: thật 20 % + T2 + T4 + T5 + T1 (bỏ T3, T6, T7 theo tỉ lệ) |
 | B (đối chứng) | acc2 (6,1 h) | chỉ dữ liệu thật phát lại, cùng số bước, cùng lr |
 
 B trả lời câu hỏi cũ "train thêm có lợi không" tách khỏi "dữ liệu mới có lợi không".
 
 **Luật quyết định (cố định trước khi chạy; so sánh ghép cặp bootstrap trên 386 mẫu, 0012 = 71,57):**
 1. Nhánh tốt nhất trong A, A' phải: ≥ 0012 + 1,0, **và** ≥ B + 0,5, **và** nửa ngẫu nhiên không thấp hơn 0012 quá
-   1,0, **và** số lần hỏi không tăng quá 10. Đạt → Thứ Bảy dùng đúng hỗn hợp của nhánh đó.
-2. Cả A và A' không đạt, nhưng B ≥ 0012 + 1,0 → lợi là do train thêm: Thứ Bảy chạy chặng chỉ với dữ liệu thật + T2a
-   (biến thể nghe thật, vẫn là mẫu thật).
-3. Không nhánh nào ≥ 0012 + 1,0 → không nối tiếp; nộp model hiện có (aux-full4 hoặc 0019 theo plan 2); Thứ Bảy chỉ
-   chạy những gì luật 1-2 đã chứng minh, tức là không chạy gì lớn.
+   1,0, **và** số lần hỏi không tăng quá 10. Đạt → Thứ Bảy dùng đúng hỗn hợp của nhánh đó (A' thắng → bỏ T3, T6, T7;
+   phần token trống chia lại cho T2a lượt đọc thứ hai và T2b).
+2. Cả A và A' không đạt, nhưng B ≥ 0012 + 1,0 → lợi là do train thêm: Thứ Bảy chỉ dùng dữ liệu thật + T2a (~14 M token,
+   một phiên ~9 h mỗi tài khoản); giờ còn lại không dùng.
+3. Không nhánh nào ≥ 0012 + 1,0 → không chạy cuối tuần; nộp model hiện có (0019, hoặc aux-full4 nếu 0019 không chạy
+   được trong Docker).
 
 Nhiễu: hai soup cùng model khác nhau ±1,0 điểm (khoảng 95 %); giữa hai lần train còn lớn hơn. Ngưỡng +1,0 là ở mức
 nhiễu, nên luật 1 đòi thêm điều kiện so với B.
 
-Bài tập số (T1): nếu sàng lọc fold 0 đêm nay (00:30) là DROP thì T1 chỉ giữ 5 % và không tính điểm thưởng cho nó; nếu
-KEEP thì giữ 12 %.
+Bài tập số (T1): nếu sàng lọc fold 0 đêm nay (00:30) là DROP thì T1 chỉ còn 1.000 gói (~2 %), phần token trống chuyển
+sang T2b; nếu KEEP thì giữ 3.000 gói.
 
-## 5. Thứ Bảy-Chủ nhật: chạy hàng loạt trên acc2-acc9 (240 h; main/tranbadat để dành)
+## 5. Thứ Bảy 07:05 → Thứ Hai 06:00: 8 model trên acc2-acc9 (main/tranbadat để dành)
 
-- Mỗi tài khoản chạy **2 phiên song song × 2 GPU = 4 chuỗi**; 8 tài khoản = **32 chuỗi**. Chuỗi 1-2 của mỗi tài khoản
-  xuất phát từ 2 trong 4 bản aux-full4, chuỗi 3-4 từ 2 bản còn lại, khác seed và khác lát dữ liệu.
-- Mỗi phiên chặng ~3,4 h (3,0 h train + khởi động + lưu). 4 chặng × 2 phiên × 3,4 h = 27,2 h mỗi tài khoản; acc2 giữ
-  thêm 1,2 h cho lượt chấm public giữa chừng.
+- Mỗi tài khoản **một phiên tại một thời điểm**, 3 phiên nối tiếp, một model. Hai phiên song song trên một tài khoản
+  chỉ tiêu quota nhanh gấp đôi; giới hạn thật là 30 h quota, không phải giờ đồng hồ.
+- Quota mỗi tài khoản: 11,6 + 11,6 + ~5 = **~28,2 h** (train thực ~26,5 h ≈ 43 M token); ~1,8 h dự phòng.
+- Lượt chấm public giữa chừng và soup cuối chạy trên **main** (chỉ suy luận, ~1,3 h mỗi lượt), không train trên main.
 
 | Thời gian (GMT+7) | Việc |
 |---|---|
-| Thứ Bảy 07:05-10:30 | Chặng 1, 32 chuỗi |
-| 10:35-14:00 | Chặng 2 |
-| 14:05-15:20 | acc2, slot thứ hai: soup 4 chuỗi của acc2 sau chặng 2 → chạy public; bạn upload ~15:30 (mỗi tài khoản tối đa 2 phiên, nên chuỗi 3-4 của acc2 lùi lại một slot: chặng 3 15:25-18:50, chặng 4 18:55-22:20) |
-| 14:05-17:30 | Chặng 3 (chạy luôn; dừng nếu luật dưới không đạt) |
-| 17:35-21:00 | Chặng 4 (chỉ khi luật đạt) |
-| Chủ nhật 00:00-03:00 | Tải 32 adapter (fp16 ~122 MB mỗi cái ≈ 3,9 GB), upload lên main |
-| 03:00-04:30 | main: soup 32 chuỗi → chạy public; bạn upload buổi sáng |
-| 08:00-10:00 | Chọn model nộp; xuất model, build Docker trên main / máy |
-| Thứ Hai trước 16:00 | Kiểm tra Docker offline, dừng mọi thí nghiệm |
+| Thứ Bảy 07:05-18:45 | Phiên 1 trên 8 tài khoản (push tự động, lặp lại nếu QUEUED) |
+| 18:50 - Chủ nhật 06:30 | Phiên 2 (tự push khi phiên 1 xong) |
+| Thứ Bảy ~19:00-20:20 | main: model acc2 sau phiên 1 (đã học ~½ dữ liệu) → chạy public; bạn upload ~20:30 |
+| Chủ nhật 06:35 - ~11:30 | Phiên 3: học nốt, dừng khi hết dữ liệu (cap 6 h) |
+| 12:00-13:30 | Tải 8 adapter (fp16 ~122 MB mỗi cái ≈ 1 GB), upload lên main |
+| 13:30-15:30 | main: soup 8 model → chạy public; bạn upload |
+| **15:30 → Thứ Hai 06:00** | **Dự phòng ~14 h**: chạy lại phiên lỗi/bị QUEUED, resume từ checkpoint gần nhất |
+| Thứ Hai 06:00-08:00 | (chỉ khi có model chạy lại) soup lại trên main |
+| Thứ Hai trước 16:00 | Xuất model, build Docker (chờ bạn cho phép), kiểm tra offline, dừng mọi thí nghiệm |
 
-**Luật cho chặng 3-4 (cố định trước):** soup acc2 sau chặng 2 phải đạt public ≥ aux-full4 (68,71) + 0,5. Không đạt →
-dừng ở chặng 2. Giờ còn lại của các tài khoản dùng để chạy thêm chuỗi chặng 1 mới từ S0 (nhiều bản hơn, không sâu
-hơn). Soup cuối gồm các adapter chặng 2.
+**Luật giữa chừng (cố định trước):** điểm lúc học nửa dữ liệu, lr còn cao, sẽ thấp hơn điểm cuối, nên luật chỉ chặn
+trường hợp rõ ràng có hại: public của model acc2 < 68,71 − 1,0 = **67,71** → dừng cả 8 tài khoản, nộp 0019.
+
+**Model chưa xong lúc Thứ Hai 06:00:** vào soup nếu checkpoint gần nhất đã học ≥ 90 % dữ liệu; không thì bỏ khỏi soup.
 
 **Luật chọn model nộp (cố định trước):** bằng chứng chính là validation (bước thử Thứ Sáu); public chỉ để chặn. Nộp
-soup mới nếu public của nó ≥ 69,72 − 0,5 = 69,22. Không đạt → nộp 0019 (69,72), hoặc aux-full4 nếu 0019 không chạy
-được trong Docker.
+soup 8 model nếu public của nó ≥ 69,72 − 0,5 = **69,22**. Không đạt → nộp 0019 (69,72), hoặc aux-full4 nếu 0019 không
+chạy được trong Docker.
 
 ## 6. Lịch Thứ Năm tối → Thứ Sáu
 
 | Giờ | Việc |
 |---|---|
-| Thứ Năm 18:00-24:00 | Claude: `train.py --init-adapter/--extra/--replay`, bộ sinh T2a, T2b, T4, T5, gate G1-G7, test CPU |
-| Thứ Sáu 00:30 | Kết quả sàng lọc bài tập số fold 0 → quyết định tỉ lệ T1 |
+| Thứ Năm 22:00-03:00 | Claude: `train.py` DDP + resume + `--init-adapter/--extra/--replay`, test CPU; bộ sinh T2a, T2b, T4, T5 |
+| Thứ Sáu 00:30 | Kết quả sàng lọc bài tập số fold 0 → quyết định số gói T1 |
 | 04:00 | Kết quả fold 1-2 bài tập theo lỗi (ghi log) |
-| 08:00-13:00 | Claude: T3, mở rộng T6, plan. Bạn: dữ liệu số (T1), T7 bằng Gemini |
+| 08:00-09:00 | Kiểm tra DDP trên Kaggle (mục 4a) |
+| 08:00-13:00 | Claude: T3, mở rộng T6, gate G1-G7, `p3_chain.sh`. Bạn: dữ liệu số (T1), T7 bằng Gemini |
 | 13:00-14:00 | Đóng băng dữ liệu bản fold 0, chạy mọi gate |
 | 14:00-15:00 | Upload code + 0012 fp16 lên acc2, acc5, acc6; push A, A', B |
-| ~18:45 | Kết quả bước thử → áp luật mục 4 |
-| 19:00-24:00 | Bản toàn bộ dữ liệu qua gate; tải 4 adapter aux-full4 từ acc2 (~1 GB) và upload fp16 lên 8 tài khoản (~2 GB, ~1 h); code + readings lên acc2-acc9; 64 plan chặng sẵn sàng; chạy thử script push tự động |
-| Thứ Bảy 07:05 | Push tự động chặng 1 (lặp lại nếu QUEUED) |
+| ~19:00 | Kết quả bước thử → áp luật mục 4 |
+| 19:00-24:00 | Bản toàn bộ dữ liệu qua gate; tải 4 adapter aux-full4 từ acc2 (~0,5 GB fp16) và upload bản xuất phát lên 8 tài khoản (~1 GB); code + dữ liệu + readings lên acc2-acc9; 24 plan phiên sẵn sàng; chạy thử `p3_chain.sh` |
+| Thứ Bảy 07:05 | Push tự động phiên 1 |
 
 ## 7. Cần bạn làm / quyết
 
-1. Đồng ý cho các lần chuyển file lớn: Thứ Sáu ~0,7 GB upload (bước thử) + ~1 GB tải + ~2 GB upload (S0);
-   Chủ nhật ~3,9 GB tải + upload (soup cuối).
-2. Dữ liệu số (T1) và câu diễn đạt lại bằng Gemini (T7), nếu muốn có T7.
+1. Đồng ý cho các lần chuyển file lớn: Thứ Sáu ~0,7 GB upload (bước thử) + ~0,5 GB tải + ~1 GB upload (S0);
+   Chủ nhật ~1 GB tải + ~1 GB upload (soup cuối).
+2. Dữ liệu số (T1) và câu diễn đạt lại bằng Gemini (T7, ~3.000 câu).
 3. Gửi ban tổ chức một câu hỏi ngắn: dùng **catalog** public (không dùng mẫu) để sinh dữ liệu cho app chưa có trong
-   train có được không. Nếu không được → bỏ T6 và phần public của T3, và train lại sẽ không kịp, nên hỏi ngay Thứ Sáu.
-4. Upload public hai lần: Thứ Bảy ~15:30 và Chủ nhật sáng.
+   train có được không. Nếu không được → bỏ T6 và phần public của T3; hỏi ngay Thứ Sáu.
+4. **Giữ máy bật từ Thứ Bảy 07:00 đến Thứ Hai 06:00**: `p3_chain.sh` chạy trên máy để push phiên tiếp theo. Máy khởi
+   động lại thì báo tôi dựng lại.
+5. Upload public hai lần: Thứ Bảy ~20:30 và Chủ nhật ~15:30.
 
 ## 8. Rủi ro và phương án dự phòng
 
 | Rủi ro | Dấu hiệu | Xử lý |
 |---|---|---|
+| DDP không đạt mục 4a | loss lệch, tốc độ < 1,8×, resume lệch | **Dự phòng:** mỗi GPU một model riêng (không DDP), 16 model, mỗi model ~23 M token trong ~26,5 h → chỉ dùng **nửa tốt nhất** của dữ liệu mới (~18 M token: T2a, T4, T5, T6, T1, T3, phần T7) để cả 16 model vẫn học **cùng dữ liệu**, rồi soup 16. Bước thử 4b chạy bản 1 GPU tương ứng |
 | Dữ liệu tự sinh làm model trôi khỏi cách nói thật (như E2) | nửa ngẫu nhiên giảm ở bước thử | luật 1 bắt được; A' là nhánh không có câu tự viết |
 | Model hỏi/từ chối nhiều hơn | số lần hỏi +10 ở bước thử | luật 1 chặn; giảm T4/T5 |
-| Gate không qua kịp 14:00 | — | đẩy push muộn nhất 02:00 Thứ Bảy (phiên 3,7 h kết thúc trước 07:00) |
-| Phiên bị QUEUED | — | `retry_push.sh`, push tự động lặp |
-| Một tài khoản lỗi giữa chừng | chặng không ra adapter | soup cuối bỏ chuỗi đó; các chuỗi khác không phụ thuộc |
-| Upload chậm Chủ nhật | > 3 h | soup cuối chỉ lấy 16 chuỗi (1,9 GB) |
-| Ban tổ chức nói không với catalog public | — | bỏ T6/T3-public khỏi chặng chưa chạy; chọn model nộp không có chúng nếu còn kịp |
+| Gate không qua kịp 14:00 | — | đẩy push bước thử muộn nhất 02:00 Thứ Bảy (phiên ~4 h kết thúc trước 07:00) |
+| Phiên bị QUEUED | — | `p3_chain.sh` push lại (`-r2`...), phiên sau gắn đúng tên mới |
+| Một phiên lỗi giữa chừng | không ra checkpoint cuối | resume từ checkpoint gần nhất (mất < 1 h); dùng ~1,8 h dự phòng của tài khoản và 14 h dự phòng giờ đồng hồ |
+| Máy tắt qua đêm | watcher chết | phiên đang chạy không mất; phiên sau push tay khi máy lên lại |
+| Upload chậm Chủ nhật | > 2 h | soup trên main với những model đã lên; phần còn lại thêm vào trước Thứ Hai 06:00 |
+| Ban tổ chức nói không với catalog public | — | bỏ T6/T3-public khỏi luồng dữ liệu trước Thứ Bảy (thay bằng T2b) |
 
 ## 9. Không làm trong plan này
 

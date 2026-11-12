@@ -3890,3 +3890,13 @@ variants and synthetic hearing noise; tool choice over 181 tools; ask pairs; out
 from the catalog only; Gemini paraphrases) with gates G1-G7; continuation of existing adapters (`--init-adapter`),
 3.0 h stages; Friday fold-0 pilot A / A' / B (rules fixed in the plan, section 4); Saturday 32 chains × up to 4 stages
 from aux-full4; stage 3-4 and final-model rules fixed in section 5.
+
+- 12 Nov 22:00, plan 3 revised (sections 3-8 of `improvment_plan3.md`): the 32 chains that each saw ~16 % of the new
+  data and were averaged once at the end are dropped; averaging models trained on different data for thousands of steps
+  without syncing dilutes what only a few of them learned, and soup is only proven for copies trained on the same data
+  (aux-full4). Now one model per account on both T4s (DDP, global batch 4 as before), one pass over all new data
+  (~21k items, ~34 M tokens, + 20 % real replay) in 3 chained sessions with full resume state; 8 models (2 per aux-full4
+  copy, own seed/order), soup of 8 on main. Training window Sat 07:05 → Mon 06:00; ~28.2 h quota per account. Friday:
+  DDP check (parity, ≥ 1.8× speed, resume), then the fold-0 pilot A / A' / B as a scaled copy (m1, m2 × 1.5 h DDP on
+  one slice, soup). Rules: midpoint public of acc2's model < 67.71 stops all; ship the soup if public ≥ 69.22. Fallback
+  if DDP fails: 16 single-GPU models on the best half of the data.
