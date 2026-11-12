@@ -2,9 +2,10 @@
 
     python scripts/p3/make_t2a.py            # writes outputs/p3/t2a_full.jsonl and outputs/p3/t2a_fold0.jsonl
 
-The current recipe trains on the averaged reading (avg5_train.json). The five single readings it was averaged from
-(medium, medium10, b, s2027, s2028; all out-of-fold) each heard the clips a little differently. A variant is kept only
-when its texts differ from the averaged reading and from the variants already kept for that sample. The gold calls stay
+The recipe (0012, aux-full4) trains on the medium reading (--transcripts medium_train.json --noisy-only), which the
+replay already holds. The other out-of-fold readings (avg5 = the averaged reading the package hears at test time,
+medium10, b, s2027, s2028) each heard the clips a little differently. A variant is kept only when its texts differ
+from the medium reading and from the variants already kept for that sample. The gold calls stay
 as they are. The fold-0 file leaves out the 386 validation samples (train --extra refuses them anyway).
 Rows: {kind: conv, type: T2a, source, reading, item, texts} for train --extra. Outputs are gitignored (competition data).
 """
@@ -17,19 +18,20 @@ sys.path.insert(0, str(REPO / "src"))
 from lifemate import data, prompts  # noqa: E402
 
 READINGS = REPO / "outputs" / "readings"
-SINGLES = ["medium", "medium10", "b", "s2027", "s2028"]
+TRAINED = "medium"
+SINGLES = ["avg5", "medium10", "b", "s2027", "s2028"]
 OUT = REPO / "outputs" / "p3"
 
 
 def main() -> None:
     rows = data.load_split("train", data.find_root("train"))
-    avg = json.loads((READINGS / "avg5_train.json").read_text(encoding="utf-8"))
+    trained = json.loads((READINGS / f"{TRAINED}_train.json").read_text(encoding="utf-8"))
     singles = {n: json.loads((READINGS / f"{n}_train.json").read_text(encoding="utf-8")) for n in SINGLES}
     hold = data.id_set("splits")
     out, same = [], 0
     for r in rows:
         clips = list(prompts.gold_transcripts(r))
-        seen = {tuple(avg[a] for a in clips)}
+        seen = {tuple(trained[a] for a in clips)}
         for n in SINGLES:
             texts = {a: singles[n][a] for a in clips}
             key = tuple(texts.values())
