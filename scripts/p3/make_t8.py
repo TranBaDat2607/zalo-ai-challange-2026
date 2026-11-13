@@ -30,6 +30,7 @@ from collections import Counter
 from pathlib import Path
 
 import common
+import make_t7
 from make_t6 import SPAN as NUM_SPAN, asr_numbers  # noqa: F401
 from lifemate.drills import DIGIT_SHARE
 from lifemate.drills import parse_number, say_number
@@ -574,9 +575,9 @@ def build(args) -> None:
     by_id = {r["id"]: r for r in d["rows"]}
     for name, rows in common.pools(d):
         ids = {r["id"] for r in rows}
-        noise = common.noise_from(rows, d["avg5"])
+        noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, as T2b/T7
         forms = common.spelling_forms(rows, d["avg5"])
-        out, kinds = [], Counter()
+        out, kinds, dropped = [], Counter(), Counter()
         for s in swaps:
             if s["source"] not in ids:
                 continue
@@ -594,11 +595,19 @@ def build(args) -> None:
             rng = random.Random(f"{args.seed}:{s['id']}")
             texts = {a: d["avg5"][a] for a in common.prompts.gold_transcripts(r) if a != item["audio"]}
             shares = source_shares(d["avg5"][r["audio"]])
-            texts[item["audio"]] = common.noisy(asr_numbers_like(text, rng, shares), noise, rng, common.protected(item))
+            # a swap that leaves a number or id with no source (a stale derived value such as "237 cm (1,58 m)", a new
+            # contact's id no call returned) or a Gemini rewording with overdone regional style is left out
+            if common.ungrounded(item, {**texts, item["audio"]: text}) and not common.ungrounded(r, {r["audio"]: r["audio_text"]}):
+                dropped["stale or unsourced value"] += 1
+                continue
+            if style != "subst" and make_t7.overdone(s["text"], text):
+                dropped["overdone style"] += 1
+                continue
+            texts[item["audio"]] = noise.apply(asr_numbers_like(text, rng, shares), rng, common.protected(item))
             out.append(common.conv("T8", r, texts, item=item, swap=s["kind"], style=style))
             kinds[f"{s['kind']}/{'gemini' if style != 'subst' else 'subst'}"] += 1
         common.write(f"t8_{name}", out)
-        print(name, dict(kinds))
+        print(name, dict(kinds), "left out:", dict(dropped))
 
 
 def main() -> None:
