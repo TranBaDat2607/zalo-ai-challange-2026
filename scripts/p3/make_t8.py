@@ -353,6 +353,113 @@ def number_swaps(row: dict, make_env, rng: random.Random, per: int, catalog: dic
     return out
 
 
+# ------------------------------------------------------------------------------------------------ time swaps
+HOUR_WORDS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín", "mười", "mười một", "mười hai"]
+HW = "|".join(sorted(HOUR_WORDS[1:], key=len, reverse=True))
+CLOCK = re.compile(rf"(?<![\wÀ-ỹ:.,])(\d{{1,2}}|{HW})(\s*(?:giờ|h|g)(?![\wÀ-ỹ])|:(?=\d\d)|(?=\s+rưỡi(?![\wÀ-ỹ])))", re.I)
+PERIODS = {"sáng": (5, 11), "trưa": (11, 13), "chiều": (13, 18), "tối": (18, 23), "đêm": (21, 24)}
+SWAPS_TIME = OUT / "swaps_time.jsonl"
+
+
+def clock_spans(text: str) -> list:
+    """[(start, end, hour, raw)] of the clock times said in ``text`` ("7 giờ", "7h30", "bảy giờ", "19:00")."""
+    out = []
+    for m in CLOCK.finditer(text):
+        raw = m.group(1)
+        h = int(raw) if raw.isdigit() else HOUR_WORDS.index(raw.lower()) if raw.lower() in HOUR_WORDS else None
+        if h is None or h > 23:
+            continue
+        out.append((m.start(1), m.end(1), h, raw))
+    return out
+
+
+def period_of(text: str, end: int):
+    """The part of day said within a few words after (or right before) the clock time, if any."""
+    after, before = text[end:end + 25].lower(), text[max(0, end - 30):end].lower()
+    for w in PERIODS:
+        if re.search(rf"(?<![\wÀ-ỹ]){w}(?![\wÀ-ỹ])", after) or re.search(rf"(?<![\wÀ-ỹ]){w}(?![\wÀ-ỹ])", before):
+            return w
+    return None
+
+
+def time_swaps(row: dict, make_env, rng: random.Random, per: int) -> list:
+    """A said clock hour moves to another hour of the same part of day; the ISO time arguments that equal the said
+    time (and the other times of the same call, e.g. an event's end) move by the same number of hours."""
+    from datetime import datetime, timedelta
+    calls, results, text = row["label"]["tool_calls"], row["label"]["tool_results"], row["audio_text"]
+    low = text.lower()
+    if re.search(r"(?<![\wÀ-ỹ])(nếu|kém)(?![\wÀ-ỹ])", low):
+        return []
+    said = clock_spans(text)
+    isos = [(i, k, v) for i, c in enumerate(calls) for k, v in (c.get("arguments") or {}).items()
+            if isinstance(v, str) and ISO.match(v)]
+    # one said clock whose hour (mod 12) no other said clock shares, matching exactly one ISO value
+    unique = [x for x in said if sum(1 for y in said if y[2] % 12 == x[2] % 12) == 1]
+    picks = []
+    for x in unique:
+        hits = [(i, k, v) for i, k, v in isos if datetime.fromisoformat(v).hour % 12 == x[2] % 12]
+        if hits and len({v for _, _, v in hits}) == 1:
+            picks.append((x, hits))
+    if not picks or (len(said) > 1 and len(picks) != 1):
+        return []
+    (s0, e0, h, raw), hits = picks[0]
+    if norm(text[s0:e0 + 6]) in history_text(row):
+        return []
+    period = period_of(text, e0)
+    t_old = datetime.fromisoformat(hits[0][2])
+    offset = t_old.hour - h  # 0, or 12 when "3 giờ chiều" is 15:00
+    if offset not in (0, 12):
+        return []
+    now = datetime.fromisoformat(row["context"]["current_time"])
+    lo, hi = PERIODS.get(period, (6, 22))
+    choices = [x for x in range(lo, hi) if x != t_old.hour and abs(x - t_old.hour) <= 4 and (x - offset) in range(0, 24)
+               and (period or (x - offset) <= 12 or raw.isdigit())]
+    rng.shuffle(choices)
+    out = []
+    calls_with_hit = {i for i, _, _ in hits}
+    for x in choices[:per * 2]:
+        if len(out) >= per:
+            break
+        delta = timedelta(hours=x - t_old.hour)
+        if (t_old > now) and (t_old + delta <= now):
+            continue
+        new_calls = copy.deepcopy(calls)
+        for i, k, v in isos:
+            if i in calls_with_hit:
+                new_calls[i]["arguments"][k] = (datetime.fromisoformat(v) + delta).isoformat()
+        new_results = replay(make_env, row["id"], new_calls)
+        if not same_outcome(results, new_results) or stale_copies(calls, results, new_calls, new_results):
+            continue
+        h2 = x - offset
+        phrase = str(h2) if raw.isdigit() else HOUR_WORDS[h2] if h2 < len(HOUR_WORDS) else str(h2)
+        if raw[:1].isupper():
+            phrase = phrase[:1].upper() + phrase[1:]
+        out.append({"kind": "time", "old": raw, "new": phrase, "value": [t_old.hour, x],
+                    "text": text[:s0] + phrase + text[e0:], "calls": new_calls, "results": new_results})
+    return out
+
+
+def prepare_time(args) -> None:
+    """Time swaps for the samples that gave no entity/number swap; written next to swaps.jsonl, ids <sid>_t8_h<k>."""
+    d = common.load()
+    make_env = env_of()
+    rng = random.Random(args.seed)
+    used = {json.loads(x)["source"] for x in SWAPS.read_text(encoding="utf-8").splitlines()}
+    swaps, stats = [], Counter()
+    for r in d["rows"]:
+        if not r["label"]["tool_calls"] or r["id"] in used:
+            continue
+        got = time_swaps(r, make_env, rng, args.per_time)
+        for k, s in enumerate(got):
+            s["id"], s["source"] = f"{r['id']}_t8_h{k}", r["id"]
+            swaps.append(s)
+        stats["samples"] += bool(got)
+    with open(SWAPS_TIME, "w", encoding="utf-8") as f:
+        for s in swaps:
+            f.write(json.dumps(s, ensure_ascii=False) + "\n")
+    print(json.dumps({**stats, "swaps": len(swaps)}, ensure_ascii=False))
+
+
 def source_shares(reading: str) -> dict:
     """Per unit, how the speech model wrote this sample's numbers in its averaged reading: 1.0 digits, 0.0 words."""
     out = {}
@@ -451,6 +558,8 @@ def collect(args) -> None:
 def build(args) -> None:
     d = common.load()
     swaps = [json.loads(x) for x in SWAPS.read_text(encoding="utf-8").splitlines()]
+    if SWAPS_TIME.exists():
+        swaps += [json.loads(x) for x in SWAPS_TIME.read_text(encoding="utf-8").splitlines()]
     import agy_review
     para = {}
     if True:  # agy_review.passed(): lexically checked, not judged different  # only rewordings the review judged to mean the substituted request
@@ -496,6 +605,9 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=81)
     p.add_argument("--per-entity", type=int, default=4)
     p.add_argument("--per-number", type=int, default=4)
+    pt = sub.add_parser("prepare-time")
+    pt.add_argument("--seed", type=int, default=83)
+    pt.add_argument("--per-time", type=int, default=4)
     r = sub.add_parser("run")
     r.add_argument("--agy", default=str(Path.home() / ".local" / "bin" / "agy"))
     r.add_argument("--model", default=None)
@@ -506,7 +618,7 @@ def main() -> None:
     b = sub.add_parser("build")
     b.add_argument("--seed", type=int, default=82)
     args = ap.parse_args()
-    {"prepare": prepare, "run": run, "collect": collect, "build": build}[args.cmd](args)
+    {"prepare": prepare, "prepare-time": prepare_time, "run": run, "collect": collect, "build": build}[args.cmd](args)
 
 
 if __name__ == "__main__":

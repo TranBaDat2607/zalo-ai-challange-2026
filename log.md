@@ -4086,3 +4086,16 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
 - Tonight's fold-0 pilot A / A' / B (acc8 / acc9 / acc7) keeps plan 3's rule (best of A, A' >= 72.57, >= B + 0.5,
   random half >= 75.97, asks 44 ± 10), single-GPU m1/m2 per branch, ~2.0 M token slice; also measures the real
   tokens/h. Mid-run (67.71) and final (69.22) public rules unchanged.
+
+### 13 Nov ~15:30 GMT+7: T8 time swaps (user's question: why not more T8?)
+- T8 was limited by eligible samples (186 of 1,545). New `make_t8.py prepare-time`: for samples with no entity/number
+  swap, one said clock hour ("7 giờ", "7h30", "bảy giờ", "tám rưỡi", "19:00"; with several clocks only one whose hour
+  mod 12 is unique and matches exactly one ISO value) moves to another hour of the same part of day (sáng 5-11, trưa,
+  chiều 13-18, tối 18-23; ±4 h; future stays future); the matching ISO argument and the other times of the same call
+  (an event's end) move by the same hours; replayed on the train state (same outcome, no stale copies). Skipped: "nếu",
+  "kém", relative times ("muộn hơn một tiếng", "một tiếng trước": no ISO equals the said hour), clock also in history.
+  Text by substitution only (no Gemini). 590 swaps from 155 samples (8 random + 7 "rưỡi"/multi-clock checked by hand:
+  all right). Skips among the 318 candidates: no clock in the latest request 139, nếu/kém 30, 2+ clocks 11, relative 6.
+- Gate: all pass (t8_full 1,490 kept). Mix: T8 736 → 1,326 rows (cap 6 per source); full 12,182 rows, **22.2 M Qwen
+  tokens**, 7,138 distinct answers, ask 11.8 % / none 7.5 %. Per model ≈ 27.8 M with 20 % replay ≈ 33.5 h on one T4:
+  over the 32 h of plan3_final unless the pilot drops T7 or replay goes to 0.15 (plan rule: set before Saturday).
