@@ -453,27 +453,79 @@ def collect(args) -> None:
     print(json.dumps(report, ensure_ascii=False))
 
 
+# Train conventions (13 Nov T9 review). The scorer needs the exact key set of every call, and Gemini (writer and judge
+# alike) fills optional filters train's gold never uses: tasks.list status 98 % (train 0 of 14), list_bills type 89 %
+# (0 of 112), calendar.list_events dates 100 % (17 % of 105), banking.transfer note 97 % (1 %), alarm label/repeat...
+# A row with a call key that train uses in under OFF_SHARE of that tool's calls (tools with >= 5 train calls) is left
+# out: it would teach calls that score 0. Gemini also reuses made-up phone numbers (0988776655 in 30 rows) and piles up
+# some tools (contacts.update 147 rows, 16x its train share): each phone-like value is kept in at most 3 rows and no tool
+# appears in more than max(3 %, 3x its train share) of T9 rows.
+OFF_SHARE = 0.20
+
+
+def conventions(rows: list) -> tuple:
+    n, keys = Counter(), defaultdict(Counter)
+    for r in rows:
+        for c in r["label"]["tool_calls"]:
+            n[c["name"]] += 1
+            keys[c["name"]].update((c.get("arguments") or {}).keys())
+    return n, keys
+
+
+def off_convention(calls: list, n: Counter, keys: dict) -> list:
+    return [(c["name"], k) for c in calls if n[c["name"]] >= 5
+            for k in (c.get("arguments") or {}) if keys[c["name"]][k] / n[c["name"]] < OFF_SHARE]
+
+
+def select(kept: list, rows: list) -> tuple:
+    """The kept requests that follow train's conventions, with repeated made-up values and over-used tools capped."""
+    n, keys = conventions(rows)
+    row_share = Counter(t for r in rows for t in {c["name"] for c in r["label"]["tool_calls"]})
+    why, out, phones, tools = Counter(), [], Counter(), Counter()
+    ok = [k for k in kept if not off_convention(k["calls"], n, keys) or why.update(["convention"])]
+    rng = random.Random(9)
+    rng.shuffle(ok)  # caps keep a random subset, not the first batches
+    for k in ok:
+        ph = {str(v) for c in k["calls"] for v in (c.get("arguments") or {}).values()
+              if isinstance(v, (str, int)) and not isinstance(v, bool) and len(re.sub(r"\D", "", str(v))) >= 7
+              and not re.search(r"[-:T]", str(v))}
+        if any(phones[p] >= 3 for p in ph):
+            why["phone value reused"] += 1
+            continue
+        names = {c["name"] for c in k["calls"]}
+        cap = {t: max(0.03, 3 * row_share[t] / len(rows)) * len(ok) for t in names}
+        if any(tools[t] + 1 > cap[t] for t in names):
+            why["tool cap"] += 1
+            continue
+        phones.update(ph)
+        tools.update(names)
+        out.append(k)
+    out.sort(key=lambda k: k["id"])
+    return out, why
+
+
 def build(args) -> None:
     d = common.load()
     by_id = {r["id"]: r for r in d["rows"]}
     kept = [json.loads(x) for x in KEPT.read_text(encoding="utf-8").splitlines()]
     for name, rows in common.pools(d):
         ids = {r["id"] for r in rows}
-        noise = common.noise_from(rows, d["avg5"])
+        noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, as T2b/T7
+        forms = common.spelling_forms(rows, d["avg5"])
+        chosen, why = select([k for k in kept if k["source"] in ids], rows)
         out = []
-        for k in kept:
-            if k["source"] not in ids:
-                continue
+        for k in chosen:
             r = by_id[k["source"]]
             item = copy.deepcopy(r)
             item["id"] = k["id"]
             item["history"] = []
-            item["audio_text"] = k["request"]
+            item["audio_text"] = common.match_spelling(k["request"], [], k["calls"], forms)  # hòa -> hoà
             item["label"] = {"tool_calls": k["calls"], "tool_results": k["results"]}
             rng = random.Random(f"{args.seed}:{k['id']}")
-            text = common.noisy(asr_numbers(k["request"], rng), noise, rng, common.protected(item))
+            text = noise.apply(asr_numbers(item["audio_text"], rng), rng, common.protected(item))
             out.append(common.conv("T9", r, {item["audio"]: text}, item=item, apps=k["apps"]))
         common.write(f"t9_{name}", out)
+        print(json.dumps({"pool": name, "kept_by_gemini": sum(k["source"] in ids for k in kept), "left_out": why}))
 
 
 def main() -> None:
