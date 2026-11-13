@@ -75,11 +75,21 @@ def overdone(source: str, variant: str) -> bool:
     return markers(variant) >= 4 or markers(variant) - markers(source) >= 3
 
 
+# second Opus review (13 Nov): rewordings that lost the action the label needs and slipped past the verb judge
+LOST_ACTION = {"train_1679": "ghi chú"}  # "ghi vô ghi chú workshop" -> "nhớ chuyển ghi chú ... vô trong nhà"
+
+
+def lost_action(r: dict, text: str) -> bool:
+    w = LOST_ACTION.get(r["id"])
+    return bool(w) and not re.search(rf"(?<![\wÀ-ỹ])ghi\s+(?:vô|vào)\s+{w}", text.lower())
+
+
 def usable(r: dict, para: dict, drop: set) -> list:
     """The kept variants of row r: not filler-only, not overdone, not judged a different action (verb_review)."""
     import agy_review
     return [(st, t) for st, t in para.get(r["id"]) or [] if not fillers_only(r["audio_text"], t)
-            and not overdone(r["audio_text"], t) and agy_review.key(r["id"], st, t) not in drop]
+            and not overdone(r["audio_text"], t) and agy_review.key(r["id"], st, t) not in drop
+            and not lost_action(r, t)]
 
 
 def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = frozenset()) -> list:
@@ -95,7 +105,9 @@ def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = froz
             # a label value copied with its capital ("nhắc Đem máy sấy") goes back to the request's own casing
             text = common.match_case(text, [r["audio_text"]], r["label"]["tool_calls"])
             text = common.match_spelling(text, [r["audio_text"]], r["label"]["tool_calls"], forms)  # hòa -> hoà
-            text = review_rules.fix_format(text)
+            text = review_rules.fix_format(review_rules.keep_helper(
+                r["audio_text"], text, (r["context"].get("user_profile") or {}).get("city", ""),
+                random.Random(f"helper:{r['id']}:{text}")))
             hist = [avg5.get(h["audio"], h.get("audio_text", "")) for h in r["history"] if h["role"] == "user"]
             why = review_rules.style_problem(r["audio_text"], text, r, hist)  # 13 Nov Opus review
             if why:

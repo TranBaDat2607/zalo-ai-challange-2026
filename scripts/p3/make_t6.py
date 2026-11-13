@@ -61,6 +61,11 @@ def address_clash(text: str) -> bool:
 
 OPENER = re.compile(r"^(?:(?:em|bạn|trợ lý)\s+ơi|ờ\s+à|này|ơi|à|ờ)\s*,\s*", re.I)
 STACK = re.compile(r"(?<![\wÀ-ỹ])(nhé|ơi)(?:\s*,)?\s+(nhé|nha|nghe|hen|nhen|với|ừ)(?![\wÀ-ỹ])", re.I)
+TAIL = re.compile(r"( nhé em| nha em| nhé| nha| nghe| với| đi| hen)?([.?!]?)$")
+TRAIN_TAILS = [("", 0.26), (" nhé", 0.245), (" nha", 0.172), (" nghe", 0.065), (" đi", 0.026), (" với", 0.013),
+               (" hen", 0.007), (" nhé em", 0.001), (" nha em", 0.001)]  # train closings; "" lowered from 0.412: templates lack the
+# mid-sentence particles real speech has, so the overall particle share (gate G4) needs more closing ones
+NO_RAIL = {"Cần Thơ", "Đà Lạt"}
 OPENER_SHARE = 0.15  # real train requests open with a filler/call 14.4 % of the time, make_synth's 67 %
 TEMPLATE_CAP = 25    # rows per call sequence (13 sequences sat at 45, the recipe's synth already holds that many)
 
@@ -73,6 +78,11 @@ def tidy(r: dict, rng: random.Random) -> dict:
         # train speakers say "Sài Gòn" (33 readings, never "TP.HCM"); the argument stays "TP.HCM", as in train's
         # lottery.get_results(province="TP.HCM") for "đài Sài Gòn"
         t = re.sub(r"TP\.\s?HCM|TP HCM", "Sài Gòn", t)
+        # make_synth draws the closing particle uniformly from 9 (hen 11 %, train 0.7 %; "nha em" 11 %, train 0.1 %):
+        # redraw it from train's own closing distribution (second Opus review)
+        m = TAIL.search(t)
+        if m and not re.search(r"[?]$", t):
+            t = t[:m.start()] + rng.choices([x for x, _ in TRAIN_TAILS], [w for _, w in TRAIN_TAILS])[0] + m.group(2)
         if OPENER.match(t) and rng.random() > OPENER_SHARE / 0.67:
             t = OPENER.sub("", t, count=1)
             t = t[:1].upper() + t[1:]
@@ -84,6 +94,23 @@ def tidy(r: dict, rng: random.Random) -> dict:
         elif isinstance(h.get("text"), str):
             h["text"] = re.sub(r"(?<![\d.])(\d{4,})(?= đồng)", lambda m: f"{int(m.group(1)):,}".replace(",", "."), h["text"])
     return r
+
+
+def label_problem(r: dict) -> str:
+    """Second Opus review: "rẻ nhất" with a tied lowest price (the booked id is a guess); a train to or from a city
+    with no railway."""
+    calls, res = r["label"]["tool_calls"], r["label"]["tool_results"]
+    if "rẻ nhất" in r["audio_text"].lower():
+        for x in res:
+            prices = [t.get("price") for k in ("trips", "products", "items", "results", "events", "flights") for t in
+                      (x.get(k) or []) if isinstance(x, dict) and isinstance(t, dict) and isinstance(t.get("price"), (int, float))]
+            if len(prices) >= 2 and sorted(prices)[0] == sorted(prices)[1]:
+                return "cheapest tied"
+    for c in calls:
+        a = c.get("arguments") or {}
+        if c["name"].startswith("train_bus_tickets.") and a.get("type") == "train" and {a.get("origin"), a.get("destination")} & NO_RAIL:
+            return "train to a city with no railway"
+    return ""
 
 
 def ask_problem(r: dict) -> str:
@@ -133,7 +160,20 @@ def main() -> None:
     print(json.dumps({"address_clash_dropped": len(clash), "kept": len(kept)}))
     asks = collections.Counter(ask_problem(r) for r in kept)
     kept = [r for r in kept if not ask_problem(r)]
+    labels = collections.Counter(label_problem(r) for r in kept)
+    kept = [r for r in kept if not label_problem(r)]
     kept = [tidy(r, random.Random(f"tidy:{args.seed}:{r['id']}")) for r in kept]
+    # after tidying: no repeated (text, calls); a no-call sentence ("app not installed") at most twice
+    seen_tc, nocall, dedup = set(), collections.Counter(), []
+    for r in kept:
+        key = (r["audio_text"], json.dumps(r["label"]["tool_calls"], ensure_ascii=False))
+        if key in seen_tc or (not r["label"]["tool_calls"] and nocall[r["audio_text"]] >= 2):
+            continue
+        seen_tc.add(key)
+        nocall[r["audio_text"]] += not r["label"]["tool_calls"]
+        dedup.append(r)
+    print(json.dumps({"label_drops": {k: v for k, v in labels.items() if k}, "repeat_drops": len(kept) - len(dedup)}))
+    kept = dedup
     by_seq = collections.defaultdict(list)
     for r in kept:
         by_seq[tuple(c["name"] for c in r["label"]["tool_calls"])].append(r)

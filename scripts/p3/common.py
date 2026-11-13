@@ -78,7 +78,9 @@ def protected(row: dict) -> set:
             if isinstance(v, str) and v.lower() in low:
                 keep |= {w.lower() for w in _WORD.findall(v)}
             if isinstance(v, str) and re.match(r"\d{4}-\d\d-\d\dT", v):
-                keep |= TIME_WORDS  # 13 Nov review: "tối mai" -> "tối mười", "sáu giờ tối" -> "sáu giờ với"
+                keep |= TIME_WORDS | OFFSET_WORDS  # 13 Nov review: "tối mai" -> "tối mười", "hai tiếng" -> "hai tiền"
+            if isinstance(v, int) and not isinstance(v, bool):
+                keep |= OFFSET_WORDS  # second review: "lên thêm hai nghìn" -> "lên hẹn": the value is 8500 + 2000
     return keep
 
 
@@ -142,6 +144,8 @@ def write(name: str, rows: list) -> None:
 # readings' distribution of such errors.
 NUMBER_WORDS = {"không", "một", "mốt", "hai", "ba", "bốn", "tư", "năm", "lăm", "sáu", "bảy", "tám", "chín", "mười",
                 "mươi", "trăm", "nghìn", "ngàn", "triệu", "linh", "lẻ", "rưỡi"}
+OFFSET_WORDS = {"tiếng", "trước", "sau", "sớm", "muộn", "trễ", "thêm", "bớt", "kém", "lùi", "hơn", "nữa", "lên", "xuống",
+                "giảm", "tăng"}
 TIME_WORDS = {"sáng", "trưa", "chiều", "tối", "đêm", "khuya", "mai", "nay", "mốt", "kia", "qua", "giờ", "phút", "thứ",
               "tuần", "tháng", "ngày", "hôm"}
 PARTICLES = {"nhé", "nha", "nhá", "nghe", "nghen", "nhen", "hen", "ạ", "à", "á", "ha", "hả", "hở", "nhỉ", "hỉ", "nè",

@@ -22,6 +22,9 @@ GROUPS = [{"sms", "chat_ott", "email"}, {"banking", "ewallet", "bill_payment"}, 
           {"notes", "tasks"}]
 
 
+APP_CAP = 15
+
+
 def group_of(app: str) -> set:
     return next((g for g in GROUPS if app in g), {app})
 
@@ -59,6 +62,8 @@ def build(rows: list, avg5: dict) -> tuple:
         gone = group_of(next(iter(used)))
         if gone & history_apps(r):
             continue
+        if apps[next(iter(used))] >= APP_CAP:
+            continue  # second review: smart_home was 16 % of T5 (one light/air-con template)
         item = copy.deepcopy(r)
         installed = item["context"]["installed_apps"]
         for app in gone:

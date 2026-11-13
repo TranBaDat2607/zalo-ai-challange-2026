@@ -146,7 +146,8 @@ def contact_variants(row: dict, rng: random.Random, relations: list, per: int) -
     if person.get("relation", "").lower() in low:
         return []
     first = re.escape(person["name"].split()[0].lower())
-    if ORG.search(person["name"]) or re.search(rf"(?<![\wÀ-ỹ]){TITLED}\s+{first}", low):
+    if ORG.search(person["name"]) or re.match(rf"{TITLED}(?![\wÀ-ỹ])", person["name"].lower()) or \
+            re.match(rf"{TITLED}(?![\wÀ-ỹ])", str(calls[-2]["arguments"].get("query", "")).lower()) or re.search(rf"(?<![\wÀ-ỹ]){TITLED}\s+{first}", low):
         return []
     cls = rel_class(person.get("relation", ""))
     pool = [r for r in relations if r != person.get("relation") and r.lower() not in low
@@ -155,7 +156,9 @@ def contact_variants(row: dict, rng: random.Random, relations: list, per: int) -
     used = {c.get("id") for r in results for c in (r.get("contacts") or [])}
     out = []
     for rel in rng.sample(pool, per):
-        twin = {"id": next(f"c_{n:02d}" for n in rng.sample(range(11, 99), 88) if f"c_{n:02d}" not in used),
+        width = len(person["id"].split("_")[-1])  # second review: twins were always c_NN, real ids c_NNN(N)
+        lo = 10 ** (width - 1)
+        twin = {"id": next(f"c_{n}" for n in iter(lambda: rng.randrange(lo, 10 * lo), None) if f"c_{n}" not in used),
                 "name": person["name"], "relation": rel, "phone": "09" + "".join(rng.choice("0123456789") for _ in range(9))}
         both = [person, twin] if rng.random() < 0.5 else [twin, person]
         item = ask_item(row, len(calls) - 1, row["audio_text"], calls[-1]["name"], "contact_id")

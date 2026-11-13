@@ -47,7 +47,7 @@ def main() -> None:
                 drops["same words as medium"] += key == wkey(trained[a] for a in clips)
                 continue
             seen.add(key)
-            if key == gold_key:
+            if key == gold_key or key[-1] == gold_key[-1]:  # the latest request word for word the gold text
                 drops["same words as gold"] += 1
                 continue
             if common.value_lost(r, texts, catalog):
