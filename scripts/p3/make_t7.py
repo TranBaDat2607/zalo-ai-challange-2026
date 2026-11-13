@@ -12,6 +12,8 @@ set never shows. Variants whose exact string arguments the noise would lose are 
 The fold-0 file leaves out the 386 validation samples and its noise table is learned without them.
 """
 import copy
+import difflib
+import re
 import json
 import random
 from collections import defaultdict
@@ -39,10 +41,26 @@ def paraphrases() -> dict:
     return out
 
 
+# Particles, fillers and forms of address: a variant that changes only these words teaches nothing a T2b hearing does
+# not, and repeats the sample's context and answer once more (13 Nov review: 400 of 2,948 kept rows, dropped).
+FILLERS = {"ơi", "à", "ạ", "nhé", "nha", "nhá", "nghe", "hen", "hỉ", "giúp", "giùm", "dùm", "với", "đi", "luôn", "cho",
+           "em", "anh", "chị", "mình", "tôi", "tui", "tao", "con", "cô", "chú", "bác", "bạn", "ấy", "đấy", "nhỉ", "vậy",
+           "thế", "đó", "này", "coi", "xem", "hộ", "nào", "rồi", "thì", "mà", "cái", "á", "ha", "hở", "hông", "không",
+           "nhen"}
+_W = re.compile(r"[\wÀ-ỹ]+")
+
+
+def fillers_only(source: str, variant: str) -> bool:
+    """True when every word the variant adds, drops or replaces is a particle, filler or form of address."""
+    a, b = _W.findall(source.lower()), _W.findall(variant.lower())
+    ops = difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+    return all(w in FILLERS for op, i1, i2, j1, j2 in ops if op != "equal" for w in a[i1:i2] + b[j1:j2])
+
+
 def build(rows: list, noise, avg5: dict, para: dict, seed: int) -> list:
     out = []
     for r in rows:
-        variants = para.get(r["id"]) or []
+        variants = [(st, t) for st, t in para.get(r["id"]) or [] if not fillers_only(r["audio_text"], t)]
         if not variants:
             continue
         keep = common.protected(r)

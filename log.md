@@ -4099,3 +4099,13 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
 - Gate: all pass (t8_full 1,490 kept). Mix: T8 736 → 1,326 rows (cap 6 per source); full 12,182 rows, **22.2 M Qwen
   tokens**, 7,138 distinct answers, ask 11.8 % / none 7.5 %. Per model ≈ 27.8 M with 20 % replay ≈ 33.5 h on one T4:
   over the 32 h of plan3_final unless the pilot drops T7 or replay goes to 0.15 (plan rule: set before Saturday).
+
+### 13 Nov ~16:00 GMT+7: T7 review → filler-only rewordings dropped; pilot A' = A without T7
+- T7 vs its source (word diff): real rewording (> 3 content words changed) 1,489 (50.5 %), small (1-3) 1,059 (35.9 %),
+  only particles/fillers/forms of address 400 (13.6 %); median 1 − similarity 0.19. T7's task mix equals train's
+  (×1.9 per sample: act 78.4 / ask 14.1 / none 7.5 %, calls 0-4+, history 66 %, all 46 apps, styles 996/987/965).
+- User: drop the filler-only ones (`make_t7.fillers_only`): T7 2,951 → 2,548. Pilot branch A' changed to "A without
+  T7" (`plan3_final.md` §3), so the pilot measures T7 alone; A' >= A drops T7 for the weekend.
+- Side effect found: `make_mix` fills the freed copy slots (cap 4 per sample) with T2a/T2b (T2a 1,078 → 1,193, T2b
+  2,076 → 2,244), so tokens fell only 22.2 → 22.0 M. Cap 3: T2a 1,027, T2b 981, T7 2,548, 10,636 rows. Decision with
+  the T2b review.
