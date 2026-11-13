@@ -4193,3 +4193,20 @@ Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real 
   read-only 24 % vs 7 %); contacts.get (57 rows; train never uses it though installed in 887 samples, no conflicting
   evidence either). T9 is 7 % of tokens now.
 - Gate passes. Mix (cap 3): full **9,723 rows, 17.6 M Qwen tokens** (encode 0 errors); asks 12.1 %, no call 8.2 %.
+
+### 13 Nov: T6 review
+
+- **Conventions:** fine. Tools also in train: only calendar.create_event location (45, the event venue from the ticket
+  result; train fills location when a place is known, 3 of 4 such requests). Public-only tools: optional keys appear
+  when the request says them (train_bus_tickets type "train" for "tàu", checkout address for "giao về nhà", payment
+  when said, servings "cho bảy người", max_price "dưới …"); 31 % of calls use an optional key (train 28 %).
+- **Text is templated** (make_synth.py, 47 scenarios): distinct trigrams per word 0.48 at 5,000 words (real 0.79,
+  bundled synth 0.48); 58 % of requests open with a filler or call (Ờ/Này/Ơi/Trợ lý ơi/Bạn ơi/À; real ~10 %); shorter
+  (12 words median vs 22), 1 call 45 % (train 24 %), history 5 %. Address clashes (the speaker uses for itself the word
+  it calls the assistant: "tìm hộ em … nhé em"): **23 rows dropped** (`make_t6.address_clash`).
+- Noise v2 and the spelling fix also applied. T6 2,051 → **2,028** rows (generator output unchanged, deterministic).
+- Evidence on value: E2 (5 Nov, the same catalog-only method for the six held-out apps) gave +0.09 overall, held-out
+  apps +1.91, random half −1.58, all inside noise; the starting adapters already trained twice on the bundled 564 of
+  the same scenarios. Fold-0 validation has no public-only app, so T6's effect is only visible on public (the plan's
+  mid-run public check guards it). Kept at its size: it is the only data on the 11 public-only apps.
+- Gate passes; mix (cap 3): full **9,698 rows, 17.57 M Qwen tokens**.
