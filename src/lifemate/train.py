@@ -195,7 +195,7 @@ def load_extras(spec: str, holdout: set) -> tuple:
 
 
 def train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, tok, history_ok, holdout, out, device,
-                 dtype, rank, world, n_samples) -> dict:
+                 dtype, rank, world, n_samples, bank=None, noise=None) -> dict:
     """Plan 3: one pass over --extra with replay, on ``world`` processes, resumable (lifemate.stream)."""
     extras, paths = load_extras(args.extra, holdout)
     # New conversations may use apps train lacks: their tools come from the public catalog, train's specs win otherwise.
@@ -216,8 +216,20 @@ def train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, t
     def encode_extra(k: int):
         row, r = extras[k], random.Random(f"{args.seed}:x:{k}")  # its own stream: the same on any resume
         if row["kind"] == "conv":
-            ids, labels = encode_conversation(row["item"], row["texts"], extra_catalog, tok, args.denoise, args.max_seq_len,
-                                              args.tool_drop, r, history_ok, None, None)
+            # 14 Nov review: extra rows get what the replayed synthetic rows get (they had neither): made-up names at
+            # --mask-names, and the run's hearing simulation (the readings view in a view run, else the confusion noise)
+            # instead of the file's own texts (about a third of real hearing errors).
+            item, texts, rename = row["item"], row["texts"], None
+            if args.mask_names and r.random() < args.mask_names:
+                rename = prompts.renamer(prompts.masked_names(item, extra_catalog, r))
+            if bank is not None or noise is not None:
+                gold = prompts.gold_transcripts(item)
+                if bank is not None:
+                    texts = {a: bank.view(t, r) if a == item["audio"] else bank.readings(t, r)[0] for a, t in gold.items()}
+                else:
+                    texts = {a: noise.apply(t, r) for a, t in gold.items()}
+            ids, labels = encode_conversation(item, texts, extra_catalog, tok, args.denoise, args.max_seq_len,
+                                              args.tool_drop, r, history_ok, rename, None)
         elif row["kind"] == "tools":
             ids, labels = prompts.encode_tool_pack(row["pack"], extra_catalog, tok)
         else:
@@ -562,7 +574,8 @@ def main(argv=None) -> dict:
               f"{sum(drill_sizes) / max(1, sum(sizes)) * 100:.1f} % of the main tokens per epoch, each used once", flush=True)
     if args.extra:
         return train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, tok, history_ok, holdout, out,
-                            device, dtype, rank, world, len(items))
+                            device, dtype, rank, world, len(items), bank=bank if args.synth else None,
+                            noise=noise if args.synth else None)
     side = schedule.side_by_epoch(n_main, len(encoded) - n_main, args.epochs, args.seed + 13)
     per_epoch = n_main + (len(encoded) - n_main) / max(args.epochs, 1e-9)  # what one epoch of progress means, side examples spread
 

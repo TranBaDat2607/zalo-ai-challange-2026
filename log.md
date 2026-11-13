@@ -4535,3 +4535,23 @@ train's rate; then K1 (fold-0, B-matched, 554 T10 rows, replay 0.6/side 0.15, 34
 held-out half >= 68.57, random half >= 72.98, asks 47 +- 10, repairs <= B + 2) and K2 (four aux-full4 copies + all
 fixed T10, one pass ~730 steps, soup, public); submit K2 only if K1 passes and K2 public >= 70.22, else 0019 stays.
 Fold 0 cannot see T10's apps: K1 can only show harm. Waiting for the user's decision.
+
+## 14 Nov ~06:40 — Final T10 run: K1 (fold-0 no-harm check) + K2 (all-data, from 0019) PUSHED (user's go ~06:15)
+Fixes before the run (comprehensive review F1-F4): F1+F4 in `train.py` (train_stream/encode_extra): extra rows now get
+--mask-names (per-row rng) and the run's hearing simulation instead of the file's texts (readings view from the
+ReadingsBank in a view run, ConfusionNoise otherwise), exactly as the replayed synth rows; tests 161 pass; all 1,149
+T10 rows encode with the real tokenizer (322 masked, 0 too long). F2 in make_t10.py: route "Tuyến N" -> "N" (53/53
+bare; the simulator does not filter on route). F3: no set_price_alert direction asks, no quantity ask after "bán
+hết/toàn bộ"; asks per tool <= 25 (returns <= 12). F5 not needed: t3 is not used. T10 rebuilt: 1,149 rows, gate passes
+(in_vocab 0.974, digits gap 0.027), asks 82 (7.1 %), no call 80. Rule 5 re-review of 40 fixed rows (seed 29) running;
+if it finds > 2 WRONG, both kernels are cancelled.
+- K1 `datne11/lifemate-p3-k1` (acc7, plan `p3_k1.json`): pilot A's recipe (0012 m1/m2 starts, seeds 2026/2027, lr 1e-4,
+  ddp train, replay side 0.15) with `--extra t10_k1.jsonl` (553 random T10 rows, seed 553) and `--replay-share 0.6`
+  = 346 steps, B's length; then the m1+m2 soup on the 386 validation samples (avg5_train, budget 60, --denoise).
+  Pass only if all five (vs B 72.36, paired, compare_runs.py): overall >= 71.36; held-out half >= 68.57; random half
+  >= 72.98; asks 47 +- 10; repairs/unparsable <= B + 2. Fold 0 has none of T10's apps: K1 can only show harm.
+- K2 `thangnd11/lifemate-p3-k2` (acc6, plan `p3_k2.json`): continues 0019's two view copies (view-full-r2 v2026/v2027,
+  one per GPU) with all 1,149 T10 rows, replay 0.6 / side 0.15, lr 1e-4, view transcripts (~719 steps, ~6.2 h), then
+  the two-copy soup on public with 0019's settings (view of six readings, lookup 10, 2 shards). Change from the
+  reviewer's K2 (four aux-full4 copies): 0019 is the best public model and keeps the view's +1.
+- Submit K2 only if K1 passes all five and K2 public >= 70.22 (0019 + 0.5); otherwise 0019 stays.

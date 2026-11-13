@@ -48,7 +48,10 @@ COMPANIONS = ["reminders", "calendar", "notes", "sms", None, None]
 # Full-run review (14 Nov): train's 217 asks never ask a count; a user booking for themselves without a number gets one
 # seat/ticket; "đã tập yoga rồi" means today. These are not asked (rows asking them are dropped in collect too).
 NO_ASK = {("train_bus_tickets.book", "seats"), ("event_tickets.book", "quantity"), ("ecommerce.add_to_cart", "quantity"),
-          ("habit_tracker.log", "date"), ("grocery.add_to_cart", "quantity")}  # final review: grocery count asks 47 / 130
+          ("habit_tracker.log", "date"), ("grocery.add_to_cart", "quantity"),
+          ("stocks.set_price_alert", "direction")}  # comprehensive review: the quote just read makes the direction plain
+ASK_TOOL_CAP = {"ecommerce.request_return": 12}  # comprehensive review: 92 parking asks vs 45 bookings, 25 return asks
+ASK_TOOL_CAP_DEFAULT = 25                         # vs 0 executed returns  # final review: grocery count asks 47 / 130
 # Final review (14 Nov): returns only for delivered orders, cancels only for undelivered ones (catalog descriptions).
 ORDER_STATUS = {"ecommerce.request_return": lambda s: s == "delivered", "ecommerce.cancel_order": lambda s: s != "delivered"}
 NON_LATIN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, CJK, Hangul: no Vietnamese ASR writes them
@@ -439,6 +442,8 @@ def check_any(item: dict, judge: list, row: dict, catalog: dict, make_env, tword
     _, tool, param = target.split(":")
     if (tool, param) in NO_ASK:
         return "count/date ask train never makes"
+    if param == "quantity" and re.search(r"(bán|mua) (hết|sạch)|toàn bộ|tất cả", str(item.get("request", "")).lower()):
+        return "count ask with a count said"  # comprehensive review: "bán hết" after a portfolio read
     if param == "quantity" and re.search(r"(?<![\wÀ-ỹ])(cái|chiếc|một)(?![\wÀ-ỹ])", str(item.get("request", "")).lower()):
         return "count ask with a count said"
     want = {"tool_name": tool, "params": [param]}
@@ -545,6 +550,17 @@ def lower_names(text: str, ok: set, ctx: dict = None) -> str:
     return "".join(out) + text[last:]
 
 
+def bare_route(calls: list) -> list:
+    """Comprehensive review (14 Nov): next_departures route "Tuyến 8" in 44 of 48 calls; the catalog example is "32" and
+    the replayed synth rows and T6 pass the bare number (the simulator does not filter on it)."""
+    out = copy.deepcopy(calls or [])
+    for c in out:
+        a = c.get("arguments") or {}
+        if isinstance(a.get("route"), str):
+            a["route"] = re.sub(r"^(?:tuyến|Tuyến)\s*(?:số\s*)?", "", a["route"]).strip() or a["route"]
+    return out
+
+
 def said_case(calls: list, request: str) -> list:
     """Trial 4: a search query takes the stored item's capitals ("Rau muống") where the user said "rau muống"; the
     scorer compares query exactly. Non-contact queries take the request's own span (the simulator search ignores
@@ -592,8 +608,8 @@ def collect(args) -> None:
                 continue
             prof = batch["context"]["user_profile"]
             item["request"] = lower_names(str(item.get("request", "")), lower_ok, batch["context"])
-            item["calls"] = said_case(map_home(item.get("calls"), prof), item["request"])
-            jcalls = said_case(map_home(judge.get(f"{batch['id']}_{k}", []), prof), item["request"])
+            item["calls"] = bare_route(said_case(map_home(item.get("calls"), prof), item["request"]))
+            jcalls = bare_route(said_case(map_home(judge.get(f"{batch['id']}_{k}", []), prof), item["request"]))
             target = batch["targets"][k] if k < len(batch.get("targets", [])) else ""
             why = check_any(item, jcalls, row, catalog, lambda _sid: Env(batch["context"], catalog), twords, target)
             if not why and not any(c["name"].startswith(batch["app"] + ".") for c in item["calls"]):
@@ -805,7 +821,7 @@ def balance(rows: list, why: Counter, seed: int) -> list:
     rng.shuffle(rows)
     out, tr, dich, asks = [], 0, 0, []
     seq = lambda r: tuple(c["name"] for c in r["item"]["label"]["tool_calls"])  # noqa: E731
-    size, used = Counter(seq(r) for r in rows), Counter()
+    size, used, per_tool = Counter(seq(r) for r in rows), Counter(), Counter()
     for r in rows:
         calls = r["item"]["label"]["tool_calls"]
         low = r["item"]["audio_text"].lower()
@@ -823,6 +839,11 @@ def balance(rows: list, why: Counter, seed: int) -> list:
             tr += 1
             dich += opens
         if calls and calls[-1]["name"] == t9.ASK:
+            tool = (calls[-1].get("arguments") or {}).get("tool_name", "")
+            if per_tool[tool] >= ASK_TOOL_CAP.get(tool, ASK_TOOL_CAP_DEFAULT):
+                why["ask tool cap"] += 1
+                continue
+            per_tool[tool] += 1
             asks.append(r)
             continue
         out.append(r)
