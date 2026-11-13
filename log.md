@@ -4021,3 +4021,43 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   | rows (full) | 1,078 | 2,076 | 487 | 113 | 288 | 2,051 | 2,948 | 736 | 37 |
 - **Size vs the 2-day window:** 18.4 M + 20 % replay ≈ 23 M tokens per model. One T4 trains ~0.9 M tokens/h, so one
   model per GPU (plan section 8's 16-model form) runs ~25 h; a 2-GPU DDP model would finish in ~14 h.
+
+### 13 Nov 10:00 GMT+7: review of the plan-3 data and of the kernels finished 12-13 Nov (CPU only)
+- No kernel running on any account. Finished and collected: cv1-aux/cv2-aux/cv3-aux-b (phase 0, 69.35), drills-fold0/
+  -cv1/-cv2 (DROP, -1.34), nbest-check/vote-check (DROP). GPU left this week (resets Sat 07:00): main 0.5, acc2 6.1,
+  acc3 2.0, acc4 1.9, acc5 5.0, acc6 7.1, acc7 10.1, acc8 12.0, acc9 11.8 h.
+- `outputs/p3/final/*_full.jsonl`: 76.5 % of tokens (T2a+T2b+T7) keep a train sample's gold calls (new hearing or
+  rewording); ~23 % carry new answers (T6 9.9 %, T8 7.9 %, T3 2.3 %, T5 1.9 %, T4 1.2 %, T9 0.2 %). T6: 2,051 distinct
+  texts but 48 distinct call-name sequences; 1,964 rows use the 11 public-only apps.
+- Tool coverage vs the public catalog (122 tools): train gold calls use 87, the new data 121 (34 not in train); only
+  `recipes.get` never appears as a gold call.
+- Not yet run: the DDP check (4a) and the fold-0 pilot A/A'/B (4b); `p3_chain.sh` not written.
+
+### 13 Nov 12:30 GMT+7: T9 on agy account 5 (run by Claude at the user's go), final mix with T9
+- agy account 4 (10:44): 403 "no valid license", unusable. Account 5 (10:56): 1-batch test ok; the user then let Claude
+  run agy ("cứ làm đi tôi bị ban cũng không sao"). Loop of 10-batch chunks (write, then blind judge) 11:00-12:27, no quota
+  hit, stopped at the 330-batch target.
+- `make_t9.py collect`: 1,708 kept of 2,604 requests (65.6 %): judge differs 577, question 145, names 124, write
+  not 27, time 10, duplicate 9, ask 2, id 2; 122 tools; top contacts.search 319, contacts.update 147. fold 0: 1,270.
+- Gate G1-G7: every file passes (T9 full in_vocab 0.983, digits gap 0.081, particle 0.93 reported as Gemini text).
+- Final mix (`make_mix.py`): full 11,592 rows, **21.0 M Qwen tokens** (`encode_check.py`, 0 errors, 31 rows > 3,700
+  skipped), 6,548 distinct answers (was 4,770); T9 8.8 % of tokens. ask 10.8 % / none 7.9 % (train 14.0 / 7.2): T9 has
+  no asks, so the new data asks less than train (watch: the agent already under-asks, WSP notes). fold 0: 9,213 rows,
+  13.8 M chars-tokens.
+
+### 13 Nov 12:35 GMT+7: plan 3 smoke test of the weekend training path (DDP + resume), acc3
+- Why: `ddp.py`/stream training and resume were only tested on CPU; Saturday runs them on 8 accounts at once.
+- Code: `train --stop-step N` (stream mode: end the session after step N, state saved; CPU test added, 7/7 pass);
+  `lifemate.p3_check` (rel = ||W_a - W_b|| / ||W_b - W_init|| over the LoRA tensors).
+- Upload from this machine runs at ~36 KB/s (285 MB to acc7 would take ~2 h; stopped), and acc3 refuses new datasets
+  (403 on CreateDataset), so the smoke runs on acc3 (has 0012 m1/m2 in `lifemate-aux-adapters`, medium readings in
+  `lifemate-asr-exp7`) with `--extra` = t3/t4/t5/t9 full files carried in a version of acc3's `lifemate-code`.
+- Kernel 1 `chmchm1201/lifemate-smoke1` (pushed 12:56) (plan `scripts/plans/p3_smoke1.json`, one chain on both T4s): Saturday's recipe
+  (aux recipe args + `--init-adapter` 0012 m1, lr 1e-4, `--extra` t3/t4/t5/t9, seed 2026) run as
+  (1) one GPU to step 40, (2) DDP to step 40, (3) DDP stop at 20, (4) DDP resume from (3) to 40, (5) p3_check.
+  Kernel 2 `smoke2` (`p3_smoke2.json`) attaches kernel 1 and resumes `auto:part` to step 25 (cross-session path).
+- **Pass rules (fixed before the run):** every step exits 0; one vs two: logged loss at steps 1/20/40 within 2 % and
+  rel < 0.10; speed: DDP minutes per step <= one-GPU / 1.8; resumed vs straight DDP: rel < 0.10, sessions started at
+  0 and 20, 40 steps; RSS never forces more than 1 restart per run; kernel 2 logs "resumed from .../part: step 20" and
+  ends at step 25. Fail on DDP (parity or speed) → plan section 8 fallback (single-GPU models); fail on resume → fix
+  before Saturday.
