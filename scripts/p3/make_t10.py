@@ -46,6 +46,11 @@ STATES = {"grocery": ms.groc_state, "ecommerce": ms.ecom_state, "recipes": ms.re
 COMPANIONS = ["reminders", "calendar", "notes", "sms", None, None]
 
 
+APP_TEXT = {a["id"]: f"{a.get('name_vi', '')}. {a.get('description', '')}" for a in json.loads(
+    (ms.PUBLIC / "public_test_tools_catalog.json").read_text(encoding="utf-8"))["apps"]}
+CONTENT_KEYS = {"content", "body", "message", "text"}
+
+
 def catalogs() -> dict:
     pub = catalog_tools(json.loads((ms.PUBLIC / "public_test_tools_catalog.json").read_text(encoding="utf-8")))
     return {**pub, **common.load()["catalog"]}
@@ -106,6 +111,10 @@ RULES = """Yêu cầu riêng cho lượt này:
 - Người dùng không tự nói tên mình hay địa chỉ của mình: nói "nhà", "chỗ làm", "công ty"; trong lời gọi thì điền
   địa chỉ đầy đủ trong hồ sơ (như ví dụ thật), không điền chữ "nhà".
 - Số tiền, ngày tháng nói bằng chữ như người thật nói (không viết "120000", "29/3").
+- Không thêm tham số tuỳ chọn người dùng không nói (vd không thêm repeat khi tạo nhắc nhở).
+- Nội dung tin nhắn/ghi chú đúng ý người nói, không thêm ý mới, không bỏ ý của họ.
+- Địa điểm trong lời gọi là đúng chữ người dùng nói (tên bãi, tên trạm), không thay bằng địa chỉ trong dữ liệu.
+- Chỉ một từ cuối câu (nhé/nha/nghe...), không lặp "giùm chị" hai lần.
 - Mã cổ phiếu: chỉ dùng mã khi người dùng nói mã đó (vd "mã MLG"), hoặc lấy mã từ kết quả của stocks.get_portfolio
   trước đó; không đoán mã từ tên công ty."""
 
@@ -129,7 +138,8 @@ def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list, usual
     def line(k, t):
         tool, _, other = t.partition("|")
         if other:
-            return f"- Yêu cầu {k + 1} phải dùng {tool} và thêm một việc ở ứng dụng {other} (hai việc trong một câu nói)"
+            return (f"- Yêu cầu {k + 1} BẮT BUỘC gồm HAI việc trong một câu nói: một việc dùng {tool} và một việc dùng ứng "
+                    f"dụng {other} (vd nhắc giờ, ghi chú, lịch hoặc nhắn tin liên quan)")
         return (f"- Yêu cầu {k + 1} phải dùng {tool} (thêm các lời gọi đọc cần trước nó, hoặc một việc ở ứng dụng khác nếu "
                 f"tự nhiên)")
     tl = "\n".join(line(k, t) for k, t in enumerate(targets))
@@ -167,7 +177,8 @@ def prepare(args) -> None:
         targets = []
         for k in range(args.per):
             tgt = own[turn[app] % len(own)]
-            targets.append(f"{tgt}|{comp}" if small and k % 2 == 1 else tgt)  # every other request: a two-app task
+            two = comp and ((small and k % 2 == 1) or k == args.per - 1)  # trial 3: 40 / 113 one-call requests
+            targets.append(f"{tgt}|{comp}" if two else tgt)
             turn[app] += 1
         (BATCHES / f"b{n:04d}.json").write_text(json.dumps(
             {"id": f"t10b{n:04d}", "file": f"b{n:04d}.json", "app": app, "apps": list(states), "context": ctx, "examples": [e["id"] for e in exs],
@@ -228,14 +239,25 @@ SELF_PLACE = re.compile(r"(?<![\wÀ-ỹ])(nhà|chỗ làm|công ty|cơ quan|văn
 PRONOUNS = ("tôi", "tui", "mình", "tớ", "em", "anh", "chị", "bác", "cô", "chú", "con", "cháu")
 # Trial 2 review: description verbs real users never say (each checked to have 0 train requests at run time)
 BOOKKEEPING = ("ghi nhận", "kết thúc", "điểm danh", "tra cứu", "tạo yêu cầu", "trạng thái", "phiên đỗ", "chuỗi ngày",
-               "đang nắm", "tích thói quen", "báo giá")
+               "đang nắm", "tích thói quen", "báo giá", "cập nhật", "danh mục", "theo dõi thói quen", "tích")
+BOOKKEEPING_MAX = 2  # trial 3: "cập nhật" 2, "danh mục" 1 train requests: banned when said in <= 2 of 1,545
+
+
+SELF_SLOT = {"giúp", "giùm", "dùm", "hộ", "cho", "của"}
 
 
 def pronoun_words(text: str) -> set:
-    """Pronouns said in a request, not as a title before a name ("anh Minh", "chị Lan")."""
+    """Pronouns the speaker uses for themselves: right after giúp/giùm/dùm/hộ/cho/của, or opening the request, and not a
+    title before a name ("cho anh Minh"). Trial 3 review: "em" addressing the assistant ("em ơi") had been counted."""
     toks = re.findall(r"[^\W_]+", text)
-    return {t.lower() for i, t in enumerate(toks) if t.lower() in PRONOUNS
-            and not (i + 1 < len(toks) and toks[i + 1][:1].isupper())}
+    out = set()
+    for i, t in enumerate(toks):
+        w = t.lower()
+        if w not in PRONOUNS or (i + 1 < len(toks) and toks[i + 1][:1].isupper()):
+            continue
+        if (i > 0 and toks[i - 1].lower() in SELF_SLOT) or (i == 0 and not (len(toks) > 1 and toks[1].lower() == "ơi")):
+            out.add(w)
+    return out
 
 
 def profile_tables(rows: list) -> tuple:
@@ -248,19 +270,43 @@ def profile_tables(rows: list) -> tuple:
     said = Counter()
     for r in rows:
         low = r["audio_text"].lower()
-        said.update(b for b in BOOKKEEPING if b in low)
-    return rates, [b for b in BOOKKEEPING if not said[b]]
+        said.update(b for b in BOOKKEEPING if re.search(rf"(?<![\wÀ-ỹ]){b}(?![\wÀ-ỹ])", low))
+    return rates, [b for b in BOOKKEEPING if said[b] <= BOOKKEEPING_MAX]
 
 
-def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: tuple = ({}, [])) -> str:
+def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: tuple) -> str:
     """Trial review fixes (14 Nov): 1, 3, 5 of trial 1; pronouns and bookkeeping words of trial 2."""
     req, calls, results = item["request"], item["calls"], item.get("results") or []
     low = req.lower()
-    rates, banned = tables
+    rates, banned, conv = tables
+    n, keys = conv
+    off = [(t, k) for t, k in t9.off_convention(calls, n, keys)
+           if not (t == "calendar.list_events" and k in ("date_from", "date_to"))]  # 17 % in train, right on a named day
+    if off:
+        return f"optional key {off[0][0]}.{off[0][1]}"
+    prof0 = batch["context"]["user_profile"]
+    for j, c in enumerate(calls):
+        before = json.dumps(results[:j], ensure_ascii=False).lower()
+        for k, v in (c.get("arguments") or {}).items():
+            if not isinstance(v, str) or not v.strip():
+                continue
+            vw = review_rules.words(v)
+            if k in PLACE_KEYS and v not in (prof0["home_address"], prof0["work_address"]) and vw:
+                said = sum(w in review_rules.words(req) for w in vw) / len(vw)
+                if said < 0.6 and v.lower() not in before:
+                    return "place not said"  # trial 3: a lot's street from the app data, the user said its name
+            if k in CONTENT_KEYS and len(vw) >= 4 and v.lower() not in before:
+                new = [w for w in vw if w not in review_rules.words(req) and w not in before]
+                if len(new) / len(vw) > 0.3:
+                    return "content not said"  # trial 3: SMS that invents and drops parts of the request
+    target = batch.get("targets", [""] * 99)[int(item.get("_k", 0))] if batch.get("targets") else ""
+    other = target.partition("|")[2]
+    if other and not any(c["name"].startswith(other + ".") for c in calls):
+        return "two-app target not met"
     name = batch["context"]["user_profile"]["name"]
     if name in rates and any(rates[name].get(w, 0.0) < 0.03 for w in pronoun_words(req)):
         return "pronoun the profile rarely says"
-    if any(b in low for b in banned):
+    if any(re.search(rf"(?<![\wÀ-ỹ]){b}(?![\wÀ-ỹ])", low) for b in banned):
         return "bookkeeping word"
     # 1: stocks.symbol has no x-ref, so T9's read-first check skips it; the symbol must be said or read before
     for k, c in enumerate(calls):
@@ -270,6 +316,7 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: 
     # 3: the request echoes a tool description or app name of its apps
     desc = set()
     for a in batch["apps"]:
+        desc |= grams3(APP_TEXT.get(a, ""))  # trial 3: app descriptions too ("theo dõi thói quen")
         for t in catalog:
             if t.startswith(a + "."):
                 desc |= grams3(catalog[t].get("description", ""))
@@ -302,7 +349,7 @@ def collect(args) -> None:
     catalog = catalogs()
     twords = t9.tool_words(catalog)
     phrases = train_phrases(d["rows"])
-    tables = profile_tables(d["rows"])
+    tables = (*profile_tables(d["rows"]), t9.conventions(d["rows"]))
     train_texts = {t9.norm(r["audio_text"]) for r in d["rows"]}
     reasons, kept, seen, shapes = Counter(), [], set(), Counter()
     for g in sorted(ANS["gen"].glob("b*.json")):
@@ -324,6 +371,7 @@ def collect(args) -> None:
             if not why and not any(c["name"].startswith(batch["app"] + ".") for c in item["calls"]):
                 why = "no public-only app call"
             if not why:
+                item["_k"] = k
                 why = extra_problem(item, batch, catalog, phrases, tables)
             shape = (g.name, tuple(c["name"] for c in item.get("calls") or []))
             if not why and shapes[shape] >= 2:  # fix 6: at most 2 rows per batch with one tool sequence
@@ -350,7 +398,7 @@ def collect(args) -> None:
     print(json.dumps(report, ensure_ascii=False))
 
 
-EXTRA_REGIONAL = ("liền", "lẹ")  # trial 2: "liền" in Hà Nội (0 % of its train requests); not in review_rules.REGIONAL
+EXTRA_REGIONAL = ("liền", "lẹ", "tớ", "nhé", "nha", "ký")  # trial 3: "tớ" Đà Nẵng 0 %, "nhé" Huế 0 %, "ba ký" Hà Nội  # trial 2: "liền" in Hà Nội (0 % of its train requests); not in review_rules.REGIONAL
 
 
 def city_tables(rows: list) -> tuple:
@@ -414,6 +462,10 @@ def build(args) -> None:
         if re.search(r"\d+/\d+", item["audio_text"]) or [x for x in re.findall(r"\d{4,}", item["audio_text"])
                                                              if not x.startswith("0")]:
             why["number written as digits"] += 1  # trial 2: "120000", "29/3"; train writes 4+ digits only for phones
+            continue
+        if review_rules.final_particles(item["audio_text"]) > 1 or re.search(
+                rf"((?:giúp|giùm|dùm|hộ) (?:{review_rules.HELPER_OBJ}))\b.*\b\1\b", item["audio_text"].lower()):
+            why["two closings or a helper twice"] += 1  # trial 3; train: 1.7 % and 1 of 1,545
             continue
         low_words = set(review_rules.words(item["audio_text"]))
         if any(w in low_words and extra_rates.get(city, {}).get(w, 0.0) < 0.05 for w in EXTRA_REGIONAL):
