@@ -4228,3 +4228,14 @@ Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real 
 - T8 1,491 → 1,417 built (1,279 in the mix, t8-cap 6); T9 977 → 965. Left as is: number swaps inside a correction
   ("dài hai trăm ba mươi bảy chứ không phải tám lăm", the original corrected a digit swap) read oddly but stay valid.
 - Gate passes; mix (cap 3): full **9,634 rows, 17.44 M Qwen tokens** (encode 0 errors), fold 0 7,808.
+
+### 13 Nov: T2a review (no change)
+
+- All five readings are out-of-fold and alike: meaningful errors per latest request avg5 0.66 (60 % none), medium10
+  0.80, b 0.78, s2027 0.85, s2028 0.84 (medium, the replay's reading, 0.82); no reading is suspiciously clean.
+- Every row's history comes from the same reading as its latest request (0 mixed); restatement target = gold text.
+- Gate: 5,905 → 4,580 (1,177 duplicates of the replay's medium reading or of another reading, 151 lose an exact
+  argument value). Mix (cap 3, priority avg5 → Gemini rewordings → T2b → other readings): 1,336 rows, 979 of them the
+  avg5 reading the package hears; samples with no avg5 row have avg5 = medium (already in the replay).
+- Plan 3 trains and scores on plain readings (not the view, `plan3_final.md`: view not confirmed on validation).
+- Nothing to fix.
