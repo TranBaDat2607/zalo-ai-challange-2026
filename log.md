@@ -4109,3 +4109,31 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
 - Side effect found: `make_mix` fills the freed copy slots (cap 4 per sample) with T2a/T2b (T2a 1,078 → 1,193, T2b
   2,076 → 2,244), so tokens fell only 22.2 → 22.0 M. Cap 3: T2a 1,027, T2b 981, T7 2,548, 10,636 rows. Decision with
   the T2b review.
+
+## 13 Nov (afternoon): T7 review, five fixes, data rebuilt (cap 3)
+
+Fixes decided with the user after the T7 generalisation review; each with its check and the result.
+1. **Label capitals** (`common.match_case`, used by `make_t7`/`make_t8` build): a string argument copied into a
+   rewording with the label's capital in mid-sentence goes back to the request's casing. Check: rows whose variant has
+   a mid-sentence label capital the source said lowercase. T7 187 → 2 (both at sentence start, correct), T8 81 → 0.
+2. **Verb-changed rewordings** (`scripts/p3/verb_review.py`, Gemini via agy, one narrow question: "does B need a
+   different action than A?"): 301 flagged by verb group (play/add/off/del/move/send/call/create) → 297 same,
+   **4 different, dropped**. Most flags were synonyms (ghi/lưu, mở/tạo phòng họp, lấy/đặt vé). Kept although doubtful
+   on reading: "lấy tập 12 …" → "mở tập 12 …" (queue vs play), "thêm hẹn …, không thì để bốn giờ" → "… chuyển sang bốn
+   giờ"; not hand-filtered.
+3. **Overdone regional style** (`make_t7.overdone`): regional markers (giùm, tui, coi, nớ, mô, nghen, …) per request
+   are 0/1/2/3/4 in 72/17/8.5/2.1/0.4 % of real train requests, 4+ in 6.9 % of T7 variants. Dropped: 4+ markers, or 3+
+   more than the source (~355 variants). T7 markers now 0/1/2/3: 964/562/573/90. Not fixed: 99 % of T7 rewordings end
+   in a particle (train 79 %), a Gemini habit; text may not be edited, so it stays (gate reports it).
+4. **Realistic hearing noise** (`common.RealNoise`, `real_noise_from`; `src/lifemate/noise.py` untouched): only
+   confusions that change a word (no particle↔particle, tone-mark placement, tôi/tui, dùm/giùm, filler drops), and the
+   number of such errors per latest request drawn from the real avg5 distribution of the same kind: 0/1/2/3/4/5+ =
+   60.0/23.6/10.4/3.7/1.5/0.8 %. T2b: ≥ 1 error, **1 variant per sample** (1,545 rows; word edits 1/2/3/4+ =
+   907/409/146/83). T7: 0 included. T8 keeps the old noise (not part of the fix).
+5. **Pilot rule added before the run** (`plan3_final.md`): held-out-apps half (184) ≥ 64.63 (0012 65.63 − 1.0).
+
+Rebuilt: T7 2,548 → **2,189** rows (fold 0: 1,648), T8 1,491 (time 590), T2b 1,545. Gate (`data_gate.py`): every file
+passes. Mix (`make_mix.py --cap 3`): full **10,544 rows, 18.84 M Qwen tokens** (`encode_check.py full`, 0 errors, 25
+rows > 3,700 skipped by train), was 12,065 / 21.99 M at cap 4; type shares T7 29 %, T2a 16 %, T8 15 %, T2b 13 %, T6
+10 %, T9 10 %; asks 11.3 % (train 14.0 %), no call 7.6 % (train 7.2 %). Fold 0: 8,413 rows. With 20 % replay one
+model is ~28 h of one T4 (was ~33 h). Pilot slices (A, A' = A without T7) must be cut again from this mix.

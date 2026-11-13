@@ -67,8 +67,9 @@ tuần: mỗi tài khoản một nhánh; GPU0 = 0012 m1, GPU1 = 0012 m2, mỗi b
 | B (đối chứng) | acc7 | chỉ ôn mẫu thật, cùng số bước, cùng lr (train thường, `--max-steps`) |
 
 **Luật (cố định trước, so sánh ghép cặp trên 386 mẫu; 0012 = 71,57, nửa ngẫu nhiên 76,97, hỏi 44 lần):**
-1. Nhánh tốt nhất trong A, A' đạt **cả bốn**: ≥ 72,57 (0012 + 1,0); ≥ B + 0,5; nửa ngẫu nhiên ≥ 75,97; số lần hỏi
-   trong 44 ± 10 → cuối tuần chạy đúng hỗn hợp của nhánh đó (A' bằng hoặc hơn A: bỏ T7, mỗi model ngắn lại ~6 h,
+1. Nhánh tốt nhất trong A, A' đạt **cả năm**: ≥ 72,57 (0012 + 1,0); ≥ B + 0,5; nửa ngẫu nhiên ≥ 75,97; nửa 6 app
+   giữ lại (184 mẫu) ≥ 64,63 (0012 65,63 − 1,0; thêm 13/11, trước khi chạy: dữ liệu mới không được đổi điểm mẫu
+   thật lấy điểm app lạ); số lần hỏi trong 44 ± 10 → cuối tuần chạy đúng hỗn hợp của nhánh đó (A' bằng hoặc hơn A: bỏ T7, mỗi model ngắn lại ~6 h,
    lịch mục 4 co lại theo).
 2. Không nhánh A/A' đạt, nhưng B ≥ 72,57 → lợi do train thêm, không do dữ liệu mới: cuối tuần chỉ ôn mẫu thật + T2a.
 3. Không nhánh nào ≥ 72,57 → **không chạy cuối tuần**, nộp 0019 (public 69,72).
