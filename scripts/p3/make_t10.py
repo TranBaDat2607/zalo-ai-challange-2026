@@ -48,7 +48,15 @@ COMPANIONS = ["reminders", "calendar", "notes", "sms", None, None]
 # Full-run review (14 Nov): train's 217 asks never ask a count; a user booking for themselves without a number gets one
 # seat/ticket; "đã tập yoga rồi" means today. These are not asked (rows asking them are dropped in collect too).
 NO_ASK = {("train_bus_tickets.book", "seats"), ("event_tickets.book", "quantity"), ("ecommerce.add_to_cart", "quantity"),
-          ("habit_tracker.log", "date")}
+          ("habit_tracker.log", "date"), ("grocery.add_to_cart", "quantity")}  # final review: grocery count asks 47 / 130
+# Final review (14 Nov): returns only for delivered orders, cancels only for undelivered ones (catalog descriptions).
+ORDER_STATUS = {"ecommerce.request_return": lambda s: s == "delivered", "ecommerce.cancel_order": lambda s: s != "delivered"}
+NON_LATIN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, CJK, Hangul: no Vietnamese ASR writes them
+SMS_TIME = ("hôm nọ", "hôm qua", "hôm kia", "hôm trước", "bữa trước", "bữa nọ", "tuần trước", "tháng trước", "ngày mai",
+            "sáng nay", "chiều nay", "tối nay", "tối qua", "sáng mai", "chiều mai", "tối mai")
+TEMPLATE = ("dạo này", "dạo ni", "duy trì")  # final review: 26 / 48 habit-list rows say "dạo này", 23 "duy trì"
+TEMPLATE_CAP = 0.25
+KIN = {"vợ", "chồng", "mẹ", "bố", "ba", "má", "anh", "chị", "em", "cô", "chú", "bác", "dì", "cậu", "ông", "bà", "con", "sếp"}
 ASK_SHARE = 0.14  # train: 14.0 % of requests end in sys.ask_missing_info (217 / 1,545); per request, so x per batch
 NONE_SHARE = 0.07  # train: 7.2 % have no call; made in build by removing the app the request needs (as T5)
 
@@ -184,7 +192,7 @@ def prepare(args) -> None:
     if not args.offset:
         for f in BATCHES.glob("b*.json"):
             f.unlink()
-    apps = sorted(STATES)
+    apps = sorted(args.apps.split(",")) if args.apps else sorted(STATES)
     turn = Counter()  # fix 6: each app's tools in rotation, so every tool gets requests
     for n in range(args.offset, args.offset + args.batches):
         c = ms.Ctx(random.Random(f"{args.seed}:{n}"))
@@ -218,6 +226,10 @@ def prepare(args) -> None:
         elif askable and c.rng.random() < ASK_SHARE * args.per:  # When2Call: requests that lack one required value
             t, k = c.rng.choice(askable)
             targets[0] = f"ask:{t}:{k}"
+        if app == "ecommerce" and any("ecommerce.request_return" in t for t in targets):
+            orders = states["ecommerce"]["orders"]  # final review: returns asked on shipping/placed orders
+            for o in (orders if any(t.startswith("ask:ecommerce.request_return") for t in targets) else orders[:1]):
+                o["status"] = "delivered"
         (BATCHES / f"b{n:04d}.json").write_text(json.dumps(
             {"id": f"t10b{n:04d}", "file": f"b{n:04d}.json", "app": app, "apps": list(states), "context": ctx, "examples": [e["id"] for e in exs],
              "targets": targets,
@@ -320,6 +332,19 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: 
     req, calls, results = item["request"], item["calls"], item.get("results") or []
     low = req.lower()
     rates, banned, conv = tables[:3]
+    if NON_LATIN.search(req):
+        return "non-latin script"
+    state = batch["context"]["installed_apps"]
+    for c in calls:
+        ok = ORDER_STATUS.get(c["name"])
+        oid = (c.get("arguments") or {}).get("order_id")
+        if ok and oid:
+            st = [o.get("status") for o in (state.get("ecommerce", {}).get("state") or {}).get("orders", []) if o.get("id") == oid]
+            if st and not ok(st[0]):
+                return "order status does not allow it"
+    if calls and calls[-1]["name"] == t9.ASK and (calls[-1].get("arguments") or {}).get("tool_name") == "ecommerce.request_return":
+        if any(o.get("status") != "delivered" for o in (state.get("ecommerce", {}).get("state") or {}).get("orders", [])):
+            return "order status does not allow it"
     if re.search(r"(cách (nấu|làm)|nấu (sao|răng|thế nào|ra sao)|mấy bước|các bước)", low) and not any(
             c["name"] in ("recipes.get", "recipes.save") for c in calls) and any(c["name"] == "recipes.search" for c in calls):
         return "recipe method without recipes.get"  # full-run review: 27 of 54 method requests stopped at search
@@ -347,6 +372,13 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: 
                 new = [w for w in vw if w not in review_rules.words(req) and w not in before]
                 if len(new) / len(vw) > 0.3:
                     return "content not said"  # trial 3: SMS that invents and drops parts of the request
+            if k in CONTENT_KEYS:
+                vl = v.lower()
+                if any(t in vl and t not in low and t not in before for t in SMS_TIME):
+                    return "content time not said"  # final review: "hôm nọ" added to an SMS
+                if re.search(r"(?<![\wÀ-ỹ])đang(?![\wÀ-ỹ]).*(?<![\wÀ-ỹ])rồi(?![\wÀ-ỹ])", vl) and not re.search(
+                        r"(?<![\wÀ-ỹ])đang(?![\wÀ-ỹ]).*(?<![\wÀ-ỹ])rồi(?![\wÀ-ỹ])", low):
+                    return "content time not said"
     for c, r in zip(calls, results):
         if catalog.get(c["name"], {}).get("kind") == "read" and isinstance(r, dict):
             lists = [v for v in r.values() if isinstance(v, list)]
@@ -447,13 +479,67 @@ def lower_case_table(rows: list) -> set:
     return {w for w, n in low.items() if n >= 2 and cap[w] == 0} | {w for w in desc if cap[w] == 0}
 
 
-def lower_names(text: str, ok: set) -> str:
+def strings_of(x) -> list:
+    if isinstance(x, str):
+        return [x]
+    if isinstance(x, dict):
+        return [s for v in x.values() for s in strings_of(v)]
+    if isinstance(x, list):
+        return [s for v in x for s in strings_of(v)]
+    return []
+
+
+def cap(w: str) -> bool:
+    """A capitalised word; codes ("ST25", "VNM") are not."""
+    return w[:1].isupper() and not any(ch.isdigit() for ch in w) and not (len(w) > 1 and w.isupper())
+
+
+def name_tables(ctx: dict) -> tuple:
+    """Final review (14 Nov): the trial-4 word-list pass broke names ("cầu Giấy", "Kim mã") and missed item capitals
+    ("Lẩu", "Vở"). Protected: runs of 2+ capitalised words in the phone's data, profile and city ("Cầu Giấy", "Phú Quý",
+    "Nam Ngư"), a leading kinship word left out ("Vợ Hằng" -> "Hằng"). Items: the first word of a data string that is
+    capitalised only as the string's start ("Lẩu thái", "Gạo"), lowered mid-sentence unless inside a protected run."""
+    prof = ctx.get("user_profile") or {}
+    texts = strings_of(ctx.get("installed_apps")) + [str(prof.get(k, "")) for k in ("city", "home_address", "work_address")]
+    runs, firsts = set(), set()
+    for t in texts:
+        for part in re.split(r"[,.;:()\-–/]", t):
+            ws = re.findall(r"[^\W_]+", part)
+            run = []
+            for w in ws + [""]:
+                if cap(w):
+                    run.append(w)
+                    continue
+                while run and run[0].lower() in KIN:
+                    run = run[1:]
+                if len(run) >= 2:
+                    runs.add(" ".join(run))
+                run = []
+            if ws and cap(ws[0]) and (len(ws) == 1 or not cap(ws[1])):
+                firsts.add(ws[0])
+    for t in texts:
+        ws = re.findall(r"[^\W_]+", t)
+        if ws and ws[0].lower() in KIN and len(ws) > 1 and ws[1][:1].isupper():
+            firsts.add(ws[0])
+    return runs, firsts
+
+
+def lower_names(text: str, ok: set, ctx: dict = None) -> str:
+    runs, firsts = name_tables(ctx or {})
+    for r in sorted(runs, key=len, reverse=True):  # restore a protected name said with other capitals
+        text = re.sub(rf"(?<![\wÀ-ỹ]){re.escape(r)}(?![\wÀ-ỹ])", lambda m: r if m.group(0).lower() == r.lower() else m.group(0),
+                      text, flags=re.IGNORECASE)
+    guard = [(m.start(), m.end()) for r in runs for m in re.finditer(rf"(?<![\wÀ-ỹ]){re.escape(r)}(?![\wÀ-ỹ])", text)]
     toks = list(re.finditer(r"[^\W\d_]+", text))
     out, last = [], 0
     for i, m in enumerate(toks):
         w = m.group(0)
         start_of_sentence = i == 0 or re.search(r"[.!?]\s*$", text[:m.start()])
-        if not start_of_sentence and w[:1].isupper() and w.lower() in ok:
+        inside = any(a <= m.start() < b for a, b in guard)
+        near = [toks[j].group(0) for j in (i - 1, i + 1) if 0 <= j < len(toks) and (j > i or not start_of_sentence)]
+        if w.lower() not in KIN and any(cap(x) for x in near if x != toks[0].group(0) or i - 1 != 0):
+            inside = True  # part of a capitalised run in the request itself ("Cầu Giấy", "Kim Mã")
+        if not start_of_sentence and not inside and w[:1].isupper() and not w.isupper() and (w in firsts or w.lower() in ok):
             out.append(text[last:m.start()] + w.lower())
             last = m.end()
     return "".join(out) + text[last:]
@@ -505,7 +591,7 @@ def collect(args) -> None:
                 reasons["more items than asked"] += 1
                 continue
             prof = batch["context"]["user_profile"]
-            item["request"] = lower_names(str(item.get("request", "")), lower_ok)
+            item["request"] = lower_names(str(item.get("request", "")), lower_ok, batch["context"])
             item["calls"] = said_case(map_home(item.get("calls"), prof), item["request"])
             jcalls = said_case(map_home(judge.get(f"{batch['id']}_{k}", []), prof), item["request"])
             target = batch["targets"][k] if k < len(batch.get("targets", [])) else ""
@@ -718,8 +804,17 @@ def balance(rows: list, why: Counter, seed: int) -> list:
     rng = random.Random(f"balance:{seed}")
     rng.shuffle(rows)
     out, tr, dich, asks = [], 0, 0, []
+    seq = lambda r: tuple(c["name"] for c in r["item"]["label"]["tool_calls"])  # noqa: E731
+    size, used = Counter(seq(r) for r in rows), Counter()
     for r in rows:
         calls = r["item"]["label"]["tool_calls"]
+        low = r["item"]["audio_text"].lower()
+        hit = [t for t in TEMPLATE if t in low]
+        if hit and size[seq(r)] >= 8:  # final review: one wording per tool sequence at most a quarter of its rows
+            if any(used[(seq(r), t)] >= TEMPLATE_CAP * size[seq(r)] for t in hit):
+                why["template cap"] += 1
+                continue
+            used.update((seq(r), t) for t in hit)
         if any(c["name"].startswith("translator.") for c in calls):
             opens = r["item"]["audio_text"].lower().startswith("dịch")
             if tr >= TRANSLATOR_CAP or (opens and dich >= TRANSLATOR_CAP // 2):
@@ -797,6 +892,7 @@ def main() -> None:
     p.add_argument("--batches", type=int, default=40)
     p.add_argument("--offset", type=int, default=0, help="first batch number; > 0 keeps the batches already there")
     p.add_argument("--ask-per", type=int, default=0, help="ask targets per batch (extra ask batches)")
+    p.add_argument("--apps", default="", help="comma list: only these apps (extra ask batches on askable apps)")
     r = sub.add_parser("run")
     r.add_argument("--stage", choices=["gen", "judge"], required=True)
     r.add_argument("--agy", default=str(Path.home() / ".local" / "bin" / "agy"))
