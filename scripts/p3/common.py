@@ -147,42 +147,33 @@ def _confusions(ref: str, hyp: str):
 
 
 class RealNoise:
-    def __init__(self, table: dict, rate: dict, k_dist: list):
-        self.table, self.rate, self.k_dist = table, rate, k_dist  # k_dist[k] = share of latest readings with k errors
+    """Simulated readings: each word occurrence is misheard with its own measured rate (errors / times seen in the gold
+    text of train clips, +1 smoothing) times a per-request difficulty drawn from Gamma(1.2) (some clips are hard, most
+    are clean), as one of the confusions the averaged reading made of it. Fitted on the latest train requests, the
+    number of meaningful errors per request comes out 60.5/23.5/9.3/4.4/1.4/1.0 % for 0/1/2/3/4/5+ (real
+    60.0/23.6/10.4/3.7/1.5/0.8). Errors land on the words and requests that real readings get wrong; the first version
+    (13 Nov) drew the count first and forced it onto any request, so easy requests had their few common words misheard
+    (gọi, nhắc, tối, ví 2-8x real)."""
+    SHAPE, SCALE, PRIOR = 1.2, 1.1, 1.0
 
-    def k(self, rng: random.Random, at_least: int = 0) -> int:
-        ks = [(k, p) for k, p in enumerate(self.k_dist) if k >= at_least and p > 0]
-        x, acc = rng.random() * sum(p for _, p in ks), 0.0
-        for k, p in ks:
-            acc += p
-            if x <= acc:
-                return k
-        return ks[-1][0]
+    def __init__(self, table: dict, errs: dict, seen: dict, k_dist: list):
+        self.table, self.k_dist = table, k_dist
+        self.rate = {u: errs[u] / (seen.get(u, 0) + self.PRIOR) for u in table}
 
-    def apply(self, text: str, rng: random.Random, keep: set, at_least: int = 0) -> str:
-        """``text`` with k meaningful confusions (k from the real distribution, >= at_least when there are enough
-        candidate words), never on protected words or digits."""
+    def apply(self, text: str, rng: random.Random, keep: set) -> str:
+        """One simulated reading of ``text``; protected words and digits are never changed (often unchanged: the
+        caller decides whether it needs an error)."""
         text = unicodedata.normalize("NFC", text)
-        ms = list(_WORD.finditer(text))
-        cand = [i for i, m in enumerate(ms) if m.group().lower() in self.table and m.group().lower() not in keep
-                and not any(c.isdigit() for c in m.group())]
-        k = min(self.k(rng, at_least), len(cand))
-        chosen = set()
-        weights = {i: self.rate.get(ms[i].group().lower(), 0.01) for i in cand}
-        while len(chosen) < k:
-            left = [i for i in cand if i not in chosen]
-            x, acc = rng.random() * sum(weights[i] for i in left), 0.0
-            for i in left:
-                acc += weights[i]
-                if x <= acc:
-                    chosen.add(i)
-                    break
+        hard = rng.gammavariate(self.SHAPE, 1 / self.SHAPE) * self.SCALE
         out, last = [], 0
-        for i, m in enumerate(ms):
-            if i not in chosen:
-                continue
+        for m in _WORD.finditer(text):
             w = m.group()
-            v = rng.choice(self.table[w.lower()])
+            lw = w.lower()
+            if lw not in self.table or lw in keep or any(c.isdigit() for c in w):
+                continue
+            if rng.random() >= min(1.0, hard * self.rate[lw]):
+                continue
+            v = rng.choice(self.table[lw])
             v = v.capitalize() if v and w[0].isupper() else v
             out.append(text[last:m.start()] + v)
             last = m.end()
@@ -191,8 +182,8 @@ class RealNoise:
 
 
 def real_noise_from(rows: list, avg5: dict) -> RealNoise:
-    """RealNoise learned on these rows: meaningful confusions of the averaged reading (all clips) and the number of
-    such errors per latest request."""
+    """RealNoise learned on these rows: meaningful confusions of the averaged reading (all clips) and, for the report,
+    the real number of such errors per latest request."""
     table, errs, seen, ks = {}, {}, {}, []
     for r in rows:
         for a, ref in prompts.gold_transcripts(r).items():
@@ -210,8 +201,7 @@ def real_noise_from(rows: list, avg5: dict) -> RealNoise:
     hist = [0] * (min(max(ks), 8) + 1)
     for k in ks:
         hist[min(k, 8)] += 1
-    rate = {u: errs[u] / max(seen.get(u, 1), errs[u]) for u in table}
-    return RealNoise(table, rate, [h / len(ks) for h in hist])
+    return RealNoise(table, errs, seen, [h / len(ks) for h in hist])
 
 
 def match_case(variant: str, sources: list, calls: list) -> str:

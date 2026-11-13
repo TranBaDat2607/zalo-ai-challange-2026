@@ -108,7 +108,7 @@ def main() -> None:
     drop = verb_review.different()
     print(json.dumps({"judged_different_action": len(drop)}))
     for name, rows in common.pools(d):
-        noise = common.real_noise_from(rows, d["avg5"])  # k errors per request from the real distribution, 0 included
+        noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, unchanged ones included
         out = build(rows, noise, d["avg5"], para, 71, drop)
         common.write(f"t7_{name}", out)
 
