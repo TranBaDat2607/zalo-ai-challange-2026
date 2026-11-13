@@ -49,8 +49,8 @@ UNITS = r"(?:nghìn|ngàn|triệu|tỷ|tỉ|k|đồng|giờ|h|phút|độ|phần
 NUMW = r"(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|trăm)"
 DIGIT_UNIT = re.compile(rf"(?<![\wÀ-ỹ])\d[\d.,:]*\s*{UNITS}(?![\wÀ-ỹ])", re.I)
 WORD_UNIT = re.compile(rf"(?<![\wÀ-ỹ]){NUMW}(?:\s+{NUMW})*\s+{UNITS}(?![\wÀ-ỹ])", re.I)
-GEMINI_TEXT = {"t7", "t8", "t9"}  # request text written by Gemini (T8: partly substitution only)
-FILES = ["t2a", "t2b", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]
+GEMINI_TEXT = {"t7", "t8", "t9", "t10"}  # request text written by Gemini (T8: partly substitution only)
+FILES = ["t2a", "t2b", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"]
 
 
 def words(text: str) -> list:
