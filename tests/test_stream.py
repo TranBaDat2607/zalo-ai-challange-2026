@@ -163,6 +163,8 @@ def test_stream_run_resume_and_two_processes_agree(setup):
 
     part = _run(root, root / "part", "--max-hours", "0")  # stops after its first step, state saved
     assert not part["finished"] and part["steps"] == 1
+    at2 = _run(root, root / "at2", "--stop-step", "2")  # stops after step 2, state saved
+    assert not at2["finished"] and at2["steps"] == 2 and at2["steps"] < full["steps"]
     resumed = _run(root, root / "resumed", "--resume", str(root / "part"))
     assert resumed["finished"] and resumed["steps"] == full["steps"]
     assert [s["started_step"] for s in resumed["sessions"]] == [0, 1]

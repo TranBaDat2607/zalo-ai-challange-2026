@@ -300,7 +300,7 @@ def train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, t
         scaler.update()
         optim.zero_grad(set_to_none=True)
         step += 1
-        want_stop = time.monotonic() > deadline or stop["term"]
+        want_stop = time.monotonic() > deadline or stop["term"] or bool(args.stop_step and step >= args.stop_step)
         want_restart = rss_gb() > args.max_rss_gb and restarts < args.max_restarts
         loss_sum, loss_n, n_stop, n_restart = stream.all_sum([running, running_n, want_stop, want_restart], world)
         if step % 20 == 0 or step == 1:
@@ -399,6 +399,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--warmup-frac", type=float, default=0.03, help="stream mode: warmup as a share of all steps")
     ap.add_argument("--resume", default="", help="stream mode: continue the pass saved in this folder's state.pt (a path, or "
                     "auto:NAME for an attached kernel's output); out/state.pt, when present, wins")
+    ap.add_argument("--stop-step", type=int, default=0, help="stream mode: end the session after this optimizer step, "
+                    "state saved (checks: same step count on 1 and 2 GPUs, stop and resume)")
     ap.add_argument("--fla", default="", help="speed only: install flash-linear-attention into this folder and train with its "
                                               "linear-attention kernels (same maths; inference processes never load it)")
     args = ap.parse_args(argv)
