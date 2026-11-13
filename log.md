@@ -4512,3 +4512,8 @@ data item is lowered mid-sentence (codes like "ST25" do not count as capitals); 
 25 % of its rows ("dạo này", "duy trì"); SMS content with a time word or "đang ... rồi" not in the request dropped.
 Rebuild: 1,086 rows, asks 7.1 %. Extra Gemini ask batches on the five apps with askable values (130 batches,
 3 ask targets each, seed 107, b0820-b0949; measured ask yield 0.30). Then rebuild and a fresh Opus review (same rules).
+Final build (14 Nov ~15:00, generation STOPPED here at the user's word): 1,641 kept, 1,241 rows; gate passes (in_vocab
+0.975, digits gap 0.034); near-duplicates 0; every app >= 46 (translator 46, train_bus_tickets 56); asks 14.0 % (parking
+92, pantry 32, returns 25, stocks 18, top-up 7; no count asks), no call 7.0 %; query case mismatches 0 of 390;
+non-latin 0; distinct tool sequences 8.1 % (41.3 % on 113-row slices): rule 3 fails as stated. Rule 5 and the overall
+judgement (long training, expected score effect of all plan-3 data) go to one comprehensive Opus review.
