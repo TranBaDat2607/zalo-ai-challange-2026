@@ -27,6 +27,7 @@ from make_t5 import group_of
 from make_t6 import asr_numbers
 
 MIN_DRILLS = 5
+NONE_CAP = 12  # "none" drills per app (second review: smart_home was 22 % of them)
 READS = ["avg5", "medium", "medium10", "b", "s2027", "s2028"]
 SYNTH = common.REPO / "src" / "lifemate" / "synth_samples.jsonl"
 
@@ -113,7 +114,7 @@ def build(rows: list, synth: list, contexts: list, readings: dict, noise, args, 
     for q in pool:
         by_tool[q[1]].append(q)
     used_tool = Counter()
-    packs, nones = [], 0
+    packs, nones, none_app = [], 0, Counter()
     by_apps = defaultdict(list)  # app: contexts that have it installed
     for c in contexts:
         for app in c["installed_apps"]:
@@ -129,8 +130,10 @@ def build(rows: list, synth: list, contexts: list, readings: dict, noise, args, 
         drills = []
         if rng.random() < 0.28:  # one out-of-scope request in about a quarter of the packs: ~7 % "none", as in train
             for tool in sorted(by_tool, key=lambda t: -len(by_tool[t])):  # from the tools with most requests left
-                q = next((q for q in by_tool[tool] if q[3] and not (group_of(next(iter(q[2] - {"contacts"}))) & installed)), None)
+                q = next((q for q in by_tool[tool] if q[3] and none_app[next(iter(q[2] - {"contacts"}))] < NONE_CAP
+                          and not (group_of(next(iter(q[2] - {"contacts"}))) & installed)), None)
                 if q:
+                    none_app[next(iter(q[2] - {"contacts"}))] += 1
                     by_tool[tool].remove(q)
                     drills.append({"text": q[0], "tool": "none"})
                     break

@@ -174,7 +174,30 @@ def style_problem(source: str, variant: str, item: dict, history_texts: list) ->
     vd = dialect(variant)
     if hd and vd and hd != vd:
         return "dialect other than the history's"
+    # second Opus review: Gemini changed the speaker's dialect in 27 % of T7 rows. Real speakers keep theirs, and it
+    # follows the profile city (train: Hà Nội Trung 3/791, Cần Thơ Nam only, Huế Trung or none)
+    sd = dialect(source)
+    if sd and vd and sd != vd:
+        return "dialect other than the source's"
+    city = (item["context"].get("user_profile") or {}).get("city", "")
+    if vd and vd not in CITY_DIALECTS.get(city, "BTN"):
+        return "dialect the city's speakers do not use"
+    if final_particles(variant) >= 2 and final_particles(variant) > final_particles(source):
+        return "two closing particles"
+    sv, ss = set(v) & SELF_PLAIN, set(s) & SELF_PLAIN
+    if ss and sv - ss:
+        return "self-pronoun replaced"
     return ""
+
+
+CITY_DIALECTS = {"Hà Nội": "BN", "TP.HCM": "BN", "Đà Nẵng": "BTN", "Cần Thơ": "N", "Huế": "T"}
+SELF_PLAIN = {"tôi", "tui", "mình", "tớ", "tao"}
+_FINAL = re.compile(r"(?<![\wÀ-ỹ])(nhé|nha|nhá|nghe|nghen|hen|nhen|ạ|nhỉ|nè|với|luôn|hông|hả|ha)(?=\s*[,.!?…]|\s*$)")
+
+
+def final_particles(text: str) -> int:
+    """Particles closing a clause (train: two or more in 2.1 % of requests, T7 before this rule 22 %)."""
+    return len(_FINAL.findall(text.lower()))
 
 
 def fix_format(text: str) -> str:
@@ -185,3 +208,28 @@ def fix_format(text: str) -> str:
     if not re.search(r"[.?!…]$", text):
         text += "."
     return text
+
+
+HELPERS = ("giúp", "giùm", "dùm", "hộ")
+
+
+CITY_HELPERS = {"TP.HCM": {"giúp": 40, "dùm": 34, "giùm": 68, "hộ": 4}, "Đà Nẵng": {"giúp": 43, "dùm": 5, "giùm": 51, "hộ": 8},
+                "Hà Nội": {"giúp": 249, "dùm": 5, "giùm": 26, "hộ": 37}, "Cần Thơ": {"dùm": 7, "giùm": 28},
+                "Huế": {"giúp": 3, "giùm": 32}}
+
+
+def keep_helper(source: str, variant: str, city: str = "", rng=None) -> str:
+    """The speaker's own "help" word (second Opus review: Gemini turns giúp into giùm, T7 39 % vs train 13 %). When the
+    source uses exactly one of giúp / giùm / dùm / hộ, the rewording's other ones become it (same meaning)."""
+    have = {h for h in HELPERS if h in words(source)}
+    if len(have) > 1 or not any(h in words(variant) for h in HELPERS):
+        return variant
+    if have:
+        own = have.pop()
+    else:  # the rewording adds one: the city's own mix (train counts), not Gemini's giùm
+        mix = CITY_HELPERS.get(city, CITY_HELPERS["Hà Nội"])
+        own = rng.choices(list(mix), list(mix.values()))[0] if rng else max(mix, key=mix.get)
+    def one(m):
+        w = m.group(0)
+        return (own.capitalize() if w[0].isupper() else own) if w.lower() != own else w
+    return re.sub(r"(?<![\wÀ-ỹ])(?:giúp|giùm|dùm|hộ)(?![\wÀ-ỹ])", one, variant, flags=re.I)

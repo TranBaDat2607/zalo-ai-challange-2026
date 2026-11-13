@@ -4239,3 +4239,54 @@ Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real 
   avg5 reading the package hears; samples with no avg5 row have avg5 = medium (already in the replay).
 - Plan 3 trains and scores on plain readings (not the view, `plan3_final.md`: view not confirmed on validation).
 - Nothing to fix.
+
+## 13 Nov 19:30 — Plan 3 data: every type re-reviewed by Opus twice, fixed, mix rebuilt (data frozen v3)
+
+Design: four Opus reviews (first pass, 13 Nov afternoon: T2, T3/T4/T5, T6/T9, T7/T8), all fixes in code, then a second
+Opus pass on fresh samples (seed 7, 30 per type) to check the fixes. Decision rule (fixed before): every type gets
+TRAIN AS IS or its listed fix is made; every file passes gate G1-G7; asks <= train's 14.0 %, no-call <= train + 1 point
+(8.2 %); at most 3 copies of one answer per train sample; encode_check 0 errors.
+
+Fixes after the first pass (commit b74e440):
+- T2: time and day words protected when a call has an ISO time; rows dropped when an exact integer or clock hour said in
+  the request is gone from every shown text (`common.value_lost`); T2b noise once on the avg5 base when avg5 has no real
+  error (no retries forcing errors onto verbs); T2a rows equal in words to gold or medium dropped; punctuation tidied.
+- T3: an ask's app counts as needed; "none" only when nothing is doable (no contacts write, the contact itself not asked
+  for); lookup drills skip contexts that add a sibling source; T4: twin relation from the found contact's class, titled
+  or organisation names skipped, no re-ask after "bao nhiêu", time asks only with one time phrase; T5: no offers or
+  asks for the removed app in the history, contacts writes kept out, {notes, tasks} a stand-in group.
+- T6: no multi-param or quantity asks (train never has them), bus ask = date only, filler openers 67 % -> 14 %,
+  particles unstacked, <= 25 rows per call sequence, prices with dots, "TP.HCM" said as "Sài Gòn" (train convention).
+- T7/T8: `review_rules.py` (style and label rules, see 13 Nov T7/T8 entries). T9: (tool, key set) from train's gold,
+  bare home/work routes and punctuation-led notes dropped. Mix: T5 trim formula; gate particle tolerance 2 SE for
+  small files.
+
+Second Opus pass: T2a/T3/T4/T5/T8 TRAIN AS IS (0 WRONG in 150 rows + 138 drills for T2-T5); fixes asked and made:
+- T2b: offset words (tiếng, thêm, trước, sau, hơn, lên...) protected when a call has a time or an integer
+  ("lên thêm hai nghìn" -> "lên hẹn"). T2a: rows whose latest request equals gold in words dropped (162 more).
+- T4: query starting with a title ("Thằng Tí") skipped; twin ids shaped like the row's own ids. T5 <= 15 rows per app,
+  T3 <= 12 "none" drills per app (smart_home was 16 % / 22 %).
+- T6: closing particle redrawn from train's closings (hen 12.5 % -> 0.8 %, "nha/nhé em" 20 % -> 0.2 %), "rẻ nhất"
+  with a tied lowest price (22) and trains to Cần Thơ/Đà Lạt (24) dropped, repeats and repeated no-call sentences cut.
+- T7: Gemini changed the speaker's dialect in 27 % of rows; real dialect follows the profile city (train: Hà Nội Trung
+  3/791, Cần Thơ Nam only, Huế Trung or none). New drops: dialect other than the source's, a dialect the city's speakers
+  do not use (fires on 0.3 % of real requests), a second closing particle, a replaced self-pronoun; train_1679 (lost
+  "ghi vô ghi chú"). The speaker's own helper word kept (giúp/giùm/dùm/hộ; added ones drawn from the city's train mix):
+  giùm 39 % -> 22 % (train 13 %). T7 1,346 -> 685.
+- T9: arguments put in train's key order (35 % of calls were alphabetical, a synthetic-only tell; now 0 calls differ),
+  contacts lookups by a bare relation word ("vợ"), code values train never uses ("weekdays"), 10-digit phones (train
+  always 11) and digit runs in speech dropped; closing redrawn (với 17 % -> 3 %); TP.HCM -> Sài Gòn. T9 873 -> 751.
+
+Result (full / fold 0): T2a 2,300 / 1,667, T2b 487 / 358, T3 470 / 406, T4 38 / 33, T5 213 / 143, T6 1,092,
+T7 685 / 527, T8 678 / 496, T9 751 / 610. Mix full 6,714 rows, **12.34 M Qwen tokens** (fold 0: 5,331 rows, 9.65 M),
+encode_check 0 errors; every file passes G1-G7; asks 9.85 % (train 14.0 %), no-call 8.20 %; answer copies per sample
+1: 209, 2: 235, 3: 931; 4,147 distinct answers in 6,714 rows (62 %, was 47 %). Token shares: T2a 45 %, T2b 9 %, T7 13 %,
+T8 11 %, T6 8 %, T9 7 %, T3 4 %, T5 2 %, T4 1 %.
+Plan effect: one pass + 20 % replay ≈ 15.4 M tokens per model, ~18.6 h on one T4 at plan3_final's rate (was 31.7 h):
+the weekend schedule shrinks; the pilot slices (A, A' without T7) are cut from this mix. Watch the ask count in the
+pilot (synthetic rows ask 8 %, T9 never asks; rule 1 already requires 44 ± 10 asks).
+sha256 (first 16 hex): t2a d7a0bed29513fe13, t2b c95648c64034e565, t3 244c38104c9b93da, t4 476db2bc4757f868,
+t5 68c81ea14f959740, t6 f25010fc4d4d44ec, t7 5ac1ebfc00ca160e, t8 c0c404348d8ba380, t9 5dcdc9ba70267b70 (full);
+fold 0: t2a cf8eee49126395f1, t2b 1731dccae959b135, t3 3233e293263cc5d0, t4 3512cdb358a8e2b5, t5 959839108ce28663,
+t6 ad7ffe14091d24df, t7 00e35f78e8379a40, t8 d0380c2aa8ffda04, t9 de70bf14478a25ec.
+Decision: KEEP (data v3 frozen for the pilot and the weekend run).

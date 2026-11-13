@@ -501,6 +501,51 @@ def shape_problem(calls: list, seen: set) -> str:
     return ""
 
 
+def arg_orders(rows: list) -> dict:
+    """(tool, key set) -> train's most common key order (second Opus review: 35 % of T9 calls had keys in alphabetical
+    order, which train never uses and which marks a row as synthetic)."""
+    c = defaultdict(Counter)
+    for r in rows:
+        for x in list(r["label"]["tool_calls"]) + [y for h in r["history"] for y in h.get("tool_calls") or []]:
+            a = x.get("arguments") or {}
+            c[(x["name"], frozenset(a))][tuple(a)] += 1
+    return {k: v.most_common(1)[0][0] for k, v in c.items()}
+
+
+def enum_values(rows: list) -> dict:
+    """(tool, key) -> the values train's gold uses, for keys with a small closed set (>= 5 uses, <= 8 values)."""
+    c = defaultdict(Counter)
+    for r in rows:
+        for x in r["label"]["tool_calls"]:
+            for k, v in (x.get("arguments") or {}).items():
+                if isinstance(v, str):
+                    c[(x["name"], k)][v] += 1
+    # only code-like values ("daily", "buy", "bus"); ids, phones, names and places are open
+    return {k: set(v) for k, v in c.items() if sum(v.values()) >= 5 and len(v) <= 8
+            and all(re.fullmatch(r"[a-z_]+", x) for x in v)}
+
+
+def value_problem(k: dict, enums: dict, queries: set) -> str:
+    """Second Opus review: contacts.search by a bare relation word ("vợ": train searches the stored name), a closed-set
+    value train never uses (medication days "weekdays"), a 10-digit phone (train's are 11), a digit run of four or more
+    in the request (the speech model writes lottery and phone numbers in words)."""
+    for c in k["calls"]:
+        for key, v in (c.get("arguments") or {}).items():
+            if c["name"] == "contacts.search" and key == "query" and str(v).lower() in RELATION_WORDS and v not in queries:
+                return "contacts lookup by relation word"
+            if (c["name"], key) in enums and isinstance(v, str) and re.fullmatch(r"[a-z_]+", v) \
+                    and v not in enums[(c["name"], key)]:
+                return "value train never uses"
+            if "phone" in key and len(re.sub(r"\D", "", str(v))) == 10:
+                return "10-digit phone"
+    if re.search(r"\d{4,}", re.sub(r"\d{1,3}(?:[.,]\d{3})+", "", k["request"])):
+        return "digit run in speech"
+    return ""
+
+
+RELATION_WORDS = {"vợ", "chồng", "con", "con gái", "con trai", "anh trai", "em gái", "mẹ", "bố", "ba", "má", "sếp"}
+
+
 def select(kept: list, rows: list) -> tuple:
     """The kept requests that follow train's conventions, with repeated made-up values and over-used tools capped."""
     n, keys = conventions(rows)
@@ -509,6 +554,9 @@ def select(kept: list, rows: list) -> tuple:
     why, out, phones, tools = Counter(), [], Counter(), Counter()
     ok = [k for k in kept if not off_convention(k["calls"], n, keys) or why.update(["convention"])]
     ok = [k for k in ok if not shape_problem(k["calls"], seen) or why.update([shape_problem(k["calls"], seen)])]
+    enums = enum_values(rows)
+    queries = {str(c["arguments"].get("query")) for r in rows for c in r["label"]["tool_calls"] if c["name"] == "contacts.search"}
+    ok = [k for k in ok if not value_problem(k, enums, queries) or why.update([value_problem(k, enums, queries)])]
     rng = random.Random(9)
     rng.shuffle(ok)  # caps keep a random subset, not the first batches
     for k in ok:
@@ -530,6 +578,21 @@ def select(kept: list, rows: list) -> tuple:
     return out, why
 
 
+TAIL = re.compile(r"( nhé| nha| nghe| nghen| với| đi| hen| nhen)?([.?!]?)$")
+TRAIN_TAILS = [("", 0.412), (" nhé", 0.245), (" nha", 0.172), (" nghe", 0.065), (" đi", 0.026), (" nghen", 0.021),
+               (" với", 0.013), (" hen", 0.007)]
+
+
+def speech_form(text: str, rng: random.Random) -> str:
+    """Second Opus review: "TP.HCM" said as train speakers say it ("Sài Gòn"); the closing particle redrawn from train's
+    closings (T9 ended in "với" 17 %, train 1.3 %). Questions keep theirs."""
+    text = re.sub(r"TP\.\s?HCM|TP HCM", "Sài Gòn", text)
+    m = TAIL.search(text)
+    if m and m.group(1) and not text.endswith("?"):
+        text = text[:m.start()] + rng.choices([x for x, _ in TRAIN_TAILS], [w for _, w in TRAIN_TAILS])[0] + m.group(2)
+    return text
+
+
 def build(args) -> None:
     d = common.load()
     by_id = {r["id"]: r for r in d["rows"]}
@@ -539,8 +602,16 @@ def build(args) -> None:
         noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, as T2b/T7
         forms = common.spelling_forms(rows, d["avg5"])
         chosen, why = select([k for k in kept if k["source"] in ids], rows)
+        orders = arg_orders(rows)
         out = []
         for k in chosen:
+            k = copy.deepcopy(k)
+            for c in k["calls"]:
+                a = c.get("arguments") or {}
+                order = orders.get((c["name"], frozenset(a)))
+                if order:
+                    c["arguments"] = {key: a[key] for key in order}
+            k["request"] = speech_form(k["request"], random.Random(f"form:{k['id']}"))
             r = by_id[k["source"]]
             item = copy.deepcopy(r)
             item["id"] = k["id"]
