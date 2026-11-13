@@ -4174,3 +4174,22 @@ Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real 
   T2b 1,545 → **1,319** rows (226 easy samples get no hearing), fold 0 980.
 - Gate passes; mix (cap 3): full **10,456 rows, 18.68 M Qwen tokens** (encode 0 errors), T2b 851 in the mix, asks
   11.2 %, no call 7.6 %.
+
+### 13 Nov: T9 review → train-convention filter, value/tool caps, noise v2
+
+- **Found (serious):** the scorer needs each call's exact key set, and T9's calls (Gemini writer and blind Gemini judge
+  agree with each other, not with train's gold) fill optional keys train's gold leaves out: tasks.list status 98 %
+  (train 0/14), bill_payment.list_bills type 89 % (0/112), calendar.list_events date_from/to 100 % (18/105),
+  reminders.list date 100 % (2/11), banking.transfer note 97 % (1/82), alarm.create label/repeat (1/78, 0/78),
+  ride_hailing.book payment, tasks.add priority, email.list unread_only, chat_ott.read_chat limit... A call key that
+  train uses in < 20 % of that tool's calls (>= 5 train calls) appears in **31 %** of T9 rows against **4.7 %** of real
+  train rows (T7/T8/T4 ~5 %, inherited from train; T6 2.2 %).
+- Also: made-up phone numbers reused (0988776655 in 30 rows, 0988123456 in 23); tools piled up (contacts.update in
+  8.6 % of rows, train 0.6 %; "đổi số điện thoại của ..." 76 openings); old tone-mark spelling (33); old noise.
+- Fix (`make_t9.select`, in build; `t9/kept.jsonl` untouched): rows with an off-convention key left out (526); each
+  phone-like value in <= 3 rows (82 out); each tool in <= max(3 %, 3x train share) of rows (123 out); spelling to the
+  data's form; RealNoise v2. T9 1,708 → **977** rows (fold 0: 800), 0 off-convention rows, 106 tools, 307 sources.
+- Left as is: T9 answers are simpler than train (1.68 calls per request vs 2.29; 3+ calls 5 % vs 41 %; no history;
+  read-only 24 % vs 7 %); contacts.get (57 rows; train never uses it though installed in 887 samples, no conflicting
+  evidence either). T9 is 7 % of tokens now.
+- Gate passes. Mix (cap 3): full **9,723 rows, 17.6 M Qwen tokens** (encode 0 errors); asks 12.1 %, no call 8.2 %.
