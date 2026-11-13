@@ -4464,3 +4464,21 @@ other cities ("kiểm tra" in 7 non-Hà Nội rows, train 0 of 754; "xem"/"vào"
 copied with capitals mid-sentence, rare connectors ("tiện thể", "với nghe"), "danh sách đã lưu" echoes, helper word from
 the city mix where the profile has its own. Trial-3 problems gone in the sample (no unasked repeat, no literal "nhà",
 places and SMS contents grounded). **T10 trial 4: NOT OK.**
+
+## 14 Nov ~08:40 — T10 full generation (user: "dùng phiên bản tốt nhất, dùng gemini gen dữ liệu", no more trials)
+
+The best version = trial 4's generator plus fixes for every measured trial-4 problem: non-contact search queries take
+the request's own span and capitals (13 / 31 wrong in trial 4 -> 0 on a re-collect of trial 4's output); data names
+lower-cased mid-sentence when real requests always write that word in lower case there; northern words dropped in
+other cities when the city says them < 1 % and Hà Nội >= 2 %, and the writer told each city's avoid/prefer words from
+train; "tiện thể", "vậy kìa", "danh sách đã lưu", "mục đã lưu" banned; "với" + closing or "với" twice dropped; reads
+that find nothing dropped; helper word from the (profile, city) mix. Research table (14 Nov) built in:
+asks as When2Call does them (a request missing one required, user-supplied value; writer and judge must both end in
+`sys.ask_missing_info` with that tool and parameter; ~12 % of requests targeted, train 14 %), no-call rows as T5 does
+them (the single public-only app removed, no other app of its group left; 7 % of the file), one copy per answer,
+11 apps the model never trained on. 660 batches x 4 = 2,640 requests (60 batches per app), prepare seed 105.
+Acceptance (the same five rules, on the final file): kept >= 40 %; every app >= 5 rows; distinct tool sequences >= 50 %
+and near-duplicates <= 5 % (stated now: with 11 apps and ~35 tools the full-file share must fall as rows grow; also
+reported on random 113-row slices, the trial size); `data_gate.py` passes; Opus finds <= 2 WRONG in 40 random rows.
+Training note (not data): the pilot showed new data must not crowd out the replay of unseen-app synthetic rows; T10 is
+meant to be mixed on top of a fixed replay share, not to replace it.

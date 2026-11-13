@@ -44,6 +44,8 @@ STATES = {"grocery": ms.groc_state, "ecommerce": ms.ecom_state, "recipes": ms.re
           "train_bus_tickets": ms.trip_state, "event_tickets": ms.ev_state, "stocks": ms.st_state,
           "translator": lambda c: {}}
 COMPANIONS = ["reminders", "calendar", "notes", "sms", None, None]
+ASK_SHARE = 0.14  # train: 14.0 % of requests end in sys.ask_missing_info (217 / 1,545); per request, so x per batch
+NONE_SHARE = 0.07  # train: 7.2 % have no call; made in build by removing the app the request needs (as T5)
 
 
 APP_TEXT = {a["id"]: f"{a.get('name_vi', '')}. {a.get('description', '')}" for a in json.loads(
@@ -119,10 +121,15 @@ RULES = """Yêu cầu riêng cho lượt này:
   trước đó; không đoán mã từ tên công ty."""
 
 
-def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list, usual: list = ()) -> str:
+def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list, usual: list = (), ask_example=None,
+         habits: tuple = ((), ())) -> str:
     prof = ctx["user_profile"]
     lines = [f"Thời điểm hiện tại: {ctx['current_time']} (Asia/Ho_Chi_Minh). Người dùng: {prof['name']}, {prof['city']}; "
              f"nhà: {prof['home_address']}; nơi làm: {prof['work_address']}."]
+    avoid, prefer = habits
+    if avoid:  # trial 4: "kiểm tra", "xem", "tìm" said by Sài Gòn / Huế / Cần Thơ speakers, who in train say them < 1 %
+        lines.append(f"Người {prof['city']} nói theo giọng địa phương: không dùng " + ", ".join(f'"{w}"' for w in avoid)
+                     + (("; hay dùng " + ", ".join(f'"{w}"' for w in prefer)) if prefer else "") + ".")
     if usual:  # trial 2: Bác Tư said "bác" (train 0.5 %); real speakers keep their own forms
         lines.append("Người này thường xưng hô bằng: " + ", ".join(f'"{w}"' for w in usual)
                      + " (dùng các từ này, không dùng cách xưng khác).")
@@ -136,12 +143,21 @@ def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list, usual
         calls = [{"name": c["name"], "arguments": c.get("arguments") or {}} for c in e["label"]["tool_calls"]]
         lines.append(f"- Câu nói: {e['audio_text']}\n  Lời gọi: {json.dumps(calls, ensure_ascii=False)}")
     def line(k, t):
+        if t.startswith("ask:"):
+            _, tool, param = t.split(":")
+            return (f"- Yêu cầu {k + 1}: người dùng muốn làm việc của {tool} nhưng KHÔNG nói {param} (thông tin bắt buộc). "
+                    f"Lời gọi: các lời gọi đọc cần trước (nếu có), rồi kết thúc bằng sys.ask_missing_info với "
+                    f'{{"tool_name": "{tool}", "params": ["{param}"]}}. Câu nói vẫn tự nhiên, không hỏi lại trong câu.')
         tool, _, other = t.partition("|")
         if other:
             return (f"- Yêu cầu {k + 1} BẮT BUỘC gồm HAI việc trong một câu nói: một việc dùng {tool} và một việc dùng ứng "
                     f"dụng {other} (vd nhắc giờ, ghi chú, lịch hoặc nhắn tin liên quan)")
         return (f"- Yêu cầu {k + 1} phải dùng {tool} (thêm các lời gọi đọc cần trước nó, hoặc một việc ở ứng dụng khác nếu "
                 f"tự nhiên)")
+    if any(t.startswith("ask:") for t in targets) and ask_example:
+        e = ask_example
+        calls = [{"name": c["name"], "arguments": c.get("arguments") or {}} for c in e["label"]["tool_calls"]]
+        lines.append(f"- Câu nói (thiếu thông tin): {e['audio_text']}\n  Lời gọi: {json.dumps(calls, ensure_ascii=False)}")
     tl = "\n".join(line(k, t) for k, t in enumerate(targets))
     lines += ["", RULES.format(targets=tl)]
     return "\n".join(lines)
@@ -153,6 +169,11 @@ def prepare(args) -> None:
     rng = random.Random(args.seed)
     pool = examples(d["rows"], d["hold"], catalog, rng)
     rates, _ = profile_tables(d["rows"])
+    north = phrase_rates(d["rows"], NORTHERN + LOCAL)
+    habits = {c: ([w for w in NORTHERN if north[c].get(w, 0) < 0.01 and north["Hà Nội"].get(w, 0) >= 0.02],
+                  [w for w in LOCAL if north[c].get(w, 0) >= 0.05]) if c != "Hà Nội" else ((), ()) for c in north}
+    asks = [r for r in d["rows"] if r["id"] not in d["hold"] and not r["history"] and r["label"]["tool_calls"]
+            and r["label"]["tool_calls"][-1]["name"] == t9.ASK]
     BATCHES.mkdir(parents=True, exist_ok=True)
     for f in BATCHES.glob("b*.json"):
         f.unlink()
@@ -174,18 +195,25 @@ def prepare(args) -> None:
                                   for a in installed}}
         exs = rng.sample(pool, 3)
         own = sorted(t for t in catalog if t.startswith(app + "."))
+        askable = [(t, k) for t in own if catalog[t].get("kind") == "write"
+                   for k in catalog[t].get("parameters", {}).get("required", [])
+                   if not catalog[t]["parameters"]["properties"].get(k, {}).get("x-ref")]
         targets = []
         for k in range(args.per):
             tgt = own[turn[app] % len(own)]
             two = comp and ((small and k % 2 == 1) or k == args.per - 1)  # trial 3: 40 / 113 one-call requests
             targets.append(f"{tgt}|{comp}" if two else tgt)
             turn[app] += 1
+        if askable and c.rng.random() < ASK_SHARE * args.per:  # When2Call: requests that lack one required value
+            t, k = c.rng.choice(askable)
+            targets[0] = f"ask:{t}:{k}"
         (BATCHES / f"b{n:04d}.json").write_text(json.dumps(
             {"id": f"t10b{n:04d}", "file": f"b{n:04d}.json", "app": app, "apps": list(states), "context": ctx, "examples": [e["id"] for e in exs],
              "targets": targets,
              "page": page(ctx, states, catalog, exs, targets,
                                                     [w for w, v in sorted(rates.get(c.name, {}).items(), key=lambda x: -x[1])
-                                                     if v >= 0.10]), "per": args.per}, ensure_ascii=False, indent=1), encoding="utf-8")
+                                                     if v >= 0.10], rng.choice(asks),
+                                                    habits.get(c.city, ((), ()))), "per": args.per}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"batches": args.batches, "requests": args.batches * args.per, "apps": apps}))
 
 
@@ -239,7 +267,8 @@ SELF_PLACE = re.compile(r"(?<![\wÀ-ỹ])(nhà|chỗ làm|công ty|cơ quan|văn
 PRONOUNS = ("tôi", "tui", "mình", "tớ", "em", "anh", "chị", "bác", "cô", "chú", "con", "cháu")
 # Trial 2 review: description verbs real users never say (each checked to have 0 train requests at run time)
 BOOKKEEPING = ("ghi nhận", "kết thúc", "điểm danh", "tra cứu", "tạo yêu cầu", "trạng thái", "phiên đỗ", "chuỗi ngày",
-               "đang nắm", "tích thói quen", "báo giá", "cập nhật", "danh mục", "theo dõi thói quen", "tích")
+               "đang nắm", "tích thói quen", "báo giá", "cập nhật", "danh mục", "theo dõi thói quen", "tích",
+               "tiện thể", "vậy kìa", "danh sách đã lưu", "mục đã lưu")  # trial 4
 BOOKKEEPING_MAX = 2  # trial 3: "cập nhật" 2, "danh mục" 1 train requests: banned when said in <= 2 of 1,545
 
 
@@ -299,6 +328,11 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: 
                 new = [w for w in vw if w not in review_rules.words(req) and w not in before]
                 if len(new) / len(vw) > 0.3:
                     return "content not said"  # trial 3: SMS that invents and drops parts of the request
+    for c, r in zip(calls, results):
+        if catalog.get(c["name"], {}).get("kind") == "read" and isinstance(r, dict):
+            lists = [v for v in r.values() if isinstance(v, list)]
+            if lists and not any(lists):
+                return "read finds nothing"  # trial 4: "vé tôi đã đặt" with no booking
     target = batch.get("targets", [""] * 99)[int(item.get("_k", 0))] if batch.get("targets") else ""
     other = target.partition("|")[2]
     if other and not any(c["name"].startswith(other + ".") for c in calls):
@@ -344,12 +378,85 @@ class Env:
         return self.sim.call(name, args)
 
 
+def check_any(item: dict, judge: list, row: dict, catalog: dict, make_env, twords: set, target: str) -> str:
+    """make_t9.check, plus ask targets: writer and judge both end in the asked tool and parameter; the calls before are
+    checked and replayed as usual, the ask gets train's result."""
+    calls = item.get("calls") or []
+    if not target.startswith("ask:"):
+        return t9.check(item, judge, row, catalog, make_env, twords)
+    _, tool, param = target.split(":")
+    want = {"tool_name": tool, "params": [param]}
+    for cs in (calls, judge):
+        if not cs or cs[-1].get("name") != t9.ASK or (cs[-1].get("arguments") or {}) != want:
+            return "ask not as targeted"
+    if any(c.get("name") == t9.ASK for c in calls[:-1] + judge[:-1]):
+        return "ask before the last call"
+    head = {**item, "calls": calls[:-1]}
+    if head["calls"]:
+        why = t9.check(head, judge[:-1], row, catalog, make_env, twords)
+        if why:
+            return why
+        results = head["results"]
+    else:
+        req = str(item.get("request", "")).lower()
+        if any(re.search(rf"(?<![\wÀ-ỹ]){re.escape(w)}(?![\wÀ-ỹ])", req) for w in twords):
+            return "names an app/tool"
+        if "?" in req:
+            return "question mark"
+        results = []
+    item["results"] = results + [dict(ASK_RESULT)]
+    return ""
+
+
+ASK_RESULT = {"ok": True, "waiting_for_user": True}
+
+
+def lower_case_table(rows: list) -> set:
+    """Words real requests write in lower case mid-sentence and never capitalised there (trial 4: "Rau muống", "Gạo",
+    "Vợ Hằng" copied from the app data with their capitals)."""
+    low, cap = Counter(), Counter()
+    for r in rows:
+        toks = re.findall(r"[^\W\d_]+", r["audio_text"])
+        for t in toks[1:]:
+            (cap if t[:1].isupper() else low)[t.lower()] += 1
+    return {w for w, n in low.items() if n >= 5 and cap[w] == 0}
+
+
+def lower_names(text: str, ok: set) -> str:
+    toks = list(re.finditer(r"[^\W\d_]+", text))
+    out, last = [], 0
+    for i, m in enumerate(toks):
+        w = m.group(0)
+        start_of_sentence = i == 0 or re.search(r"[.!?]\s*$", text[:m.start()])
+        if not start_of_sentence and w[:1].isupper() and w.lower() in ok:
+            out.append(text[last:m.start()] + w.lower())
+            last = m.end()
+    return "".join(out) + text[last:]
+
+
+def said_case(calls: list, request: str) -> list:
+    """Trial 4: a search query takes the stored item's capitals ("Rau muống") where the user said "rau muống"; the
+    scorer compares query exactly. Non-contact queries take the request's own span (the simulator search ignores
+    case, so results do not change); contacts keep the stored name, as train does."""
+    out = copy.deepcopy(calls or [])
+    low = request.lower()
+    for c in out:
+        a = c.get("arguments") or {}
+        q = a.get("query")
+        if (str(c.get("name", "")).endswith(".search") and not str(c.get("name", "")).startswith("contacts.")
+                and isinstance(q, str) and q and q not in request and q.lower() in low):
+            i = low.index(q.lower())
+            a["query"] = request[i:i + len(q)]
+    return out
+
+
 def collect(args) -> None:
     d = common.load()
     catalog = catalogs()
     twords = t9.tool_words(catalog)
     phrases = train_phrases(d["rows"])
     tables = (*profile_tables(d["rows"]), t9.conventions(d["rows"]))
+    lower_ok = lower_case_table(d["rows"])
     train_texts = {t9.norm(r["audio_text"]) for r in d["rows"]}
     reasons, kept, seen, shapes = Counter(), [], set(), Counter()
     for g in sorted(ANS["gen"].glob("b*.json")):
@@ -365,9 +472,11 @@ def collect(args) -> None:
                 reasons["bad format"] += 1
                 continue
             prof = batch["context"]["user_profile"]
-            item["calls"] = map_home(item.get("calls"), prof)
-            why = t9.check(item, map_home(judge.get(f"{batch['id']}_{k}", []), prof), row, catalog,
-                           lambda _sid: Env(batch["context"], catalog), twords)
+            item["request"] = lower_names(str(item.get("request", "")), lower_ok)
+            item["calls"] = said_case(map_home(item.get("calls"), prof), item["request"])
+            jcalls = said_case(map_home(judge.get(f"{batch['id']}_{k}", []), prof), item["request"])
+            target = batch["targets"][k] if k < len(batch.get("targets", [])) else ""
+            why = check_any(item, jcalls, row, catalog, lambda _sid: Env(batch["context"], catalog), twords, target)
             if not why and not any(c["name"].startswith(batch["app"] + ".") for c in item["calls"]):
                 why = "no public-only app call"
             if not why:
@@ -398,6 +507,20 @@ def collect(args) -> None:
     print(json.dumps(report, ensure_ascii=False))
 
 
+NORTHERN = ("kiểm tra", "xem", "xem lại", "vào", "tìm", "tra", "tiện thể")
+LOCAL = ("coi", "vô", "kiếm", "giùm", "nghe", "nha", "hông")
+
+
+def phrase_rates(rows: list, words: tuple) -> dict:
+    by, size = {}, Counter()
+    for r in rows:
+        c = (r["context"].get("user_profile") or {}).get("city", "")
+        size[c] += 1
+        low = r["audio_text"].lower()
+        by.setdefault(c, Counter()).update(w for w in words if re.search(rf"(?<![\wÀ-ỹ]){w}(?![\wÀ-ỹ])", low))
+    return {c: {w: by[c][w] / size[c] for w in words} for c in size}
+
+
 EXTRA_REGIONAL = ("liền", "lẹ", "tớ", "nhé", "nha", "ký")  # trial 3: "tớ" Đà Nẵng 0 %, "nhé" Huế 0 %, "ba ký" Hà Nội  # trial 2: "liền" in Hà Nội (0 % of its train requests); not in review_rules.REGIONAL
 
 
@@ -413,7 +536,21 @@ def city_tables(rows: list) -> tuple:
     return tails, {c: helped[c] / n[c] for c in n}
 
 
-def city_speech(text: str, city: str, tails: dict, help_rate: float, have_rate: float, rng: random.Random) -> str:
+def profile_helpers(rows: list) -> dict:
+    """Trial 4: Em Linh says "giúp" ~90 % in train, but the city mix gave her "giùm"; each (profile, city) keeps its
+    own helper mix when it has >= 10 helper uses in train, else the city's."""
+    mix = {}
+    for r in rows:
+        p = r["context"].get("user_profile") or {}
+        for h in review_rules.HELPERS:
+            n = len(re.findall(rf"(?<![\wÀ-ỹ]){h}(?![\wÀ-ỹ])", r["audio_text"].lower()))
+            if n:
+                mix.setdefault((p.get("name", ""), p.get("city", "")), Counter())[h] += n
+    return {k: dict(v) for k, v in mix.items() if sum(v.values()) >= 10}
+
+
+def city_speech(text: str, city: str, tails: dict, help_rate: float, have_rate: float, rng: random.Random,
+                mix: dict = None) -> str:
     """Fix 2 (trial review): Gemini's helper and closing words follow its own habit (giùm in 53 % of Hà Nội rows, train
     3 %; "nha" in Huế, train 1 %). Same-meaning substitutions only: a helper with its pronoun is dropped so the share of
     rows with one matches the city's, the rest take the city's helper mix; the closing particle is redrawn from the
@@ -424,7 +561,7 @@ def city_speech(text: str, city: str, tails: dict, help_rate: float, have_rate: 
     if (any(h in review_rules.words(text) for h in review_rules.HELPERS) and not any(h in tail_words for h in review_rules.HELPERS)
             and rng.random() < max(0.0, 1 - help_rate / have_rate)):
         text = review_rules.keep_helper("", text, city, rng)  # source without one: drops "giúp tôi", maps a bare one
-    mix = review_rules.CITY_HELPERS.get(city, review_rules.CITY_HELPERS["Hà Nội"])
+    mix = mix or review_rules.CITY_HELPERS.get(city, review_rules.CITY_HELPERS["Hà Nội"])
     pick = rng.choices(list(mix), list(mix.values()))[0]
     text = re.sub(r"(?<![\wÀ-ỹ])(giúp|giùm|dùm|hộ)(?![\wÀ-ỹ])",
                   lambda m: pick.capitalize() if m.group(0)[0].isupper() else pick, text, flags=re.I)
@@ -442,6 +579,8 @@ def build(args) -> None:
     forms = common.spelling_forms(d["rows"], d["avg5"])
     kept = [json.loads(x) for x in KEPT.read_text(encoding="utf-8").splitlines() if x.strip()]
     tails, help_rates = city_tables(d["rows"])
+    north = phrase_rates(d["rows"], NORTHERN)
+    helper_mix = profile_helpers(d["rows"])
     extra_rates = {}
     for r in d["rows"]:
         c = (r["context"].get("user_profile") or {}).get("city", "")
@@ -456,7 +595,7 @@ def build(args) -> None:
         ctx["installed_apps"] = {a: {"tools": v["tools"]} for a, v in ctx["installed_apps"].items()}
         city = ctx["user_profile"]["city"]
         req = city_speech(k["request"], city, tails, help_rates.get(city, 0.4), max(have, 1e-9),
-                          random.Random(f"form:{k['id']}"))
+                          random.Random(f"form:{k['id']}"), helper_mix.get((ctx["user_profile"]["name"], city)))
         item = {"id": k["id"], "audio": f"synth/{k['id']}.wav", "audio_text": common.match_spelling(req, [], k["calls"], forms),
                 "context": ctx, "history": [], "label": {"tool_calls": k["calls"], "tool_results": k["results"]}}
         if re.search(r"\d+/\d+", item["audio_text"]) or [x for x in re.findall(r"\d{4,}", item["audio_text"])
@@ -466,6 +605,16 @@ def build(args) -> None:
         if review_rules.final_particles(item["audio_text"]) > 1 or re.search(
                 rf"((?:giúp|giùm|dùm|hộ) (?:{review_rules.HELPER_OBJ}))\b.*\b\1\b", item["audio_text"].lower()):
             why["two closings or a helper twice"] += 1  # trial 3; train: 1.7 % and 1 of 1,545
+            continue
+        lowt = item["audio_text"].lower()
+        if re.search(r"(?<![\wÀ-ỹ])với\s+(nhé|nha|nghe|nghen|hen|nhen)\W*$", lowt) or len(re.findall(
+                r"(?<![\wÀ-ỹ])với(?![\wÀ-ỹ])", lowt)) > 1:
+            why["với with a closing or twice"] += 1  # trial 4
+            continue
+        if city != "Hà Nội" and any(re.search(rf"(?<![\wÀ-ỹ]){w}(?![\wÀ-ỹ])", lowt)
+                                    and north[city].get(w, 0.0) < 0.01 and north["Hà Nội"].get(w, 0.0) >= 0.02
+                                    for w in NORTHERN):
+            why["northern word in another city"] += 1  # trial 4: "kiểm tra" 0 of 754 non-Hà Nội train requests
             continue
         low_words = set(review_rules.words(item["audio_text"]))
         if any(w in low_words and extra_rates.get(city, {}).get(w, 0.0) < 0.05 for w in EXTRA_REGIONAL):
@@ -481,8 +630,48 @@ def build(args) -> None:
         rng = random.Random(f"{args.seed}:{k['id']}")
         text = noise.apply(asr_numbers(item["audio_text"], rng), rng, common.protected(item), common.QUESTION_MARK_SYNTH)
         out.append(common.conv("T10", {"id": k["id"]}, {item["audio"]: text}, item=item, apps=k["apps"]))
-    common.write("t10_full", out)
-    print(json.dumps({"kept_by_gemini": len(kept), "rows": len(out), "left_out": dict(why)}, ensure_ascii=False))
+    nones = no_call_rows(out, args.seed)
+    common.write("t10_full", out + nones)
+    common.write("t10_fold0", out + nones)  # the 11 apps are in no validation sample, fold 0 = full
+    asks = sum(r["item"]["label"]["tool_calls"][-1]["name"] == t9.ASK for r in out)
+    print(json.dumps({"kept_by_gemini": len(kept), "rows": len(out) + len(nones), "asks": asks, "no_call": len(nones),
+                      "left_out": dict(why)}, ensure_ascii=False))
+
+
+GROUP = {a["id"]: a.get("group", "") for a in json.loads(
+    (ms.PUBLIC / "public_test_tools_catalog.json").read_text(encoding="utf-8"))["apps"]}
+
+
+def no_call_rows(rows: list, seed: int) -> list:
+    """When2Call's "cannot answer" case, as T5 does it: a request whose calls all use one public-only app, with that
+    app removed from the phone, and no other installed app of its group left -> the right answer is no call. About
+    NONE_SHARE of the file; each source request used once."""
+    rng = random.Random(f"none:{seed}")
+    pool = []
+    for r in rows:
+        calls = r["item"]["label"]["tool_calls"]
+        apps = {c["name"].split(".")[0] for c in calls}
+        if len(apps) != 1 or calls[-1]["name"] == t9.ASK:
+            continue
+        app = apps.pop()
+        if app not in STATES:
+            continue
+        left = [a for a in r["item"]["context"]["installed_apps"] if a != app]
+        if any(GROUP.get(a) == GROUP.get(app) for a in left):
+            continue
+        pool.append((r, app))
+    rng.shuffle(pool)
+    want = round(NONE_SHARE / (1 - NONE_SHARE) * len(rows))
+    out = []
+    for r, app in pool[:want]:
+        item = copy.deepcopy(r["item"])
+        item["id"] += "_none"
+        item["audio"] = f"synth/{item['id']}.wav"
+        item["context"]["installed_apps"] = {a: v for a, v in item["context"]["installed_apps"].items() if a != app}
+        item["label"] = {"tool_calls": [], "tool_results": []}
+        out.append(common.conv("T10", {"id": item["id"]}, {item["audio"]: list(r["texts"].values())[0]}, item=item,
+                               apps=[], removed=app))
+    return out
 
 
 def main() -> None:
