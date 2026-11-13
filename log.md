@@ -4441,3 +4441,26 @@ invents and drops parts of what the user asked (1). STYLE: "em" about oneself fo
 pronoun table also counts "em" addressing the assistant), city words outside REGIONAL ("tớ" Đà Nẵng, "nhé/nha" Huế),
 app-description echoes ("theo dõi thói quen", "cập nhật lại số lượng"), two closings or a helper said twice.
 **T10 trial 3: NOT OK yet.**
+
+### 14 Nov ~07:10 — T10 trial 4 (user's go: "sửa rồi chạy mẻ thử thứ tư")
+
+Fixes after the trial-3 review, code-side: T9's off-convention filter on shared tools (a key train uses in < 20 % of
+that tool's calls; calendar.list_events dates exempt); place values must be said (>= 60 % of their words) or read in an
+earlier result or be the profile address; message/note contents with > 30 % words neither said nor read dropped;
+self-pronouns counted only after giúp/giùm/dùm/hộ/cho/của or opening the request (the table no longer counts "em"
+addressing the assistant), Gemini told the profile's usual forms from that table; bookkeeping words banned when said in
+<= 2 train requests (adds cập nhật, danh mục, theo dõi thói quen, tích) and app descriptions/names in the echo check;
+city-rate check (< 5 %) adds tớ, nhé, nha, ký; rows with two closings or a repeated helper + pronoun dropped; the last
+request of every batch (and every other one for 1-2 tool apps) must be a two-app task, dropped if the second app is
+missing; writer told: no unasked optional keys, contents as said, places as said, one closing. New states (seed 104).
+Dry run of the new filters on trial 3's Gemini output: 122 -> 89 kept, 70 after build. Rules unchanged.
+Result trial 4 (14 Nov ~08:00): 108 / 176 kept (61 %), 89 after build (16 rare city words, 3 double closings), 89 after
+the gate. Rules: 1 PASS (61 %); 2 PASS at the bar (habit_tracker 5, pantry 5); 3 FAIL (46.1 %; 49 two-app targets
+asked, 25 kept, all met); 4 FAIL (in_vocab 0.974 passes, digits gap 0.114 > 0.10); 5 FAIL (Opus: 10 WRONG, 18 STYLE,
+12 OK; 9 of the WRONG are one new problem). New WRONG: search queries take the stored item's capitals, not the user's
+("Rau muống" for "rau muống"): query is compared exactly by the scorer (no x-match fuzzy on any *.search), code count
+13 of 31 non-contact search queries in the file; the gate's G2 is case-blind so it passed them. STYLE: northern words in
+other cities ("kiểm tra" in 7 non-Hà Nội rows, train 0 of 754; "xem"/"vào" where the city says "coi"/"vô"), data names
+copied with capitals mid-sentence, rare connectors ("tiện thể", "với nghe"), "danh sách đã lưu" echoes, helper word from
+the city mix where the profile has its own. Trial-3 problems gone in the sample (no unasked repeat, no literal "nhà",
+places and SMS contents grounded). **T10 trial 4: NOT OK.**
