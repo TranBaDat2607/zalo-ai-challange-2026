@@ -192,7 +192,8 @@ def main() -> None:
         for r in kept:
             keep = common.protected(r)
             rng = random.Random(f"{args.seed}:{r['id']}")
-            out.append(common.conv("T6", r, {a: noise.apply(asr_numbers(common.match_spelling(t, [], r["label"]["tool_calls"], forms), rng), rng, keep)
+            out.append(common.conv("T6", r, {a: noise.apply(asr_numbers(common.match_spelling(t, [], r["label"]["tool_calls"], forms), rng), rng, keep,
+                                                            common.QUESTION_MARK_SYNTH if a == r["audio"] else common.QUESTION_MARK_HISTORY)
                                              for a, t in common.prompts.gold_transcripts(r).items()}))
         common.write(f"t6_{name}", out)
 

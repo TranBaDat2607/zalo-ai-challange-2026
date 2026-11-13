@@ -4290,3 +4290,30 @@ t5 68c81ea14f959740, t6 f25010fc4d4d44ec, t7 5ac1ebfc00ca160e, t8 c0c404348d8ba3
 fold 0: t2a cf8eee49126395f1, t2b 1731dccae959b135, t3 3233e293263cc5d0, t4 3512cdb358a8e2b5, t5 959839108ce28663,
 t6 ad7ffe14091d24df, t7 00e35f78e8379a40, t8 d0380c2aa8ffda04, t9 de70bf14478a25ec.
 Decision: KEEP (data v3 frozen for the pilot and the weekend run).
+
+## 13 Nov ~22:00 — Plan 3 data v4: third and fourth Opus passes, final verdict READY TO TRAIN (replaces v3 above)
+
+Third Opus pass (fresh seed-13 sample + a code audit of the full mix against train) asked for five fixes, all made:
+T8 time swaps saying "không giờ" for a 12:00 label dropped (2); T8 targets capitalised; T9 (tool, key set) must be in
+train's gold (get_quotes + vehicle out); T7 regional words: a word not in the source and said by < 5 % of the profile
+city's train requests drops the row (Hà Nội "nghe" 32.5 % -> 4.1 %, train 3.2 %), a closing particle added to a source
+without one is removed, "giúp/giùm/dùm/hộ + pronoun" Gemini added to a source without one is removed (helper words
+82 % -> 54 %, train 41 %); simulated readings end question-like requests with "?" at the real rate (a gold "." becomes
+"?" 4 % for the latest request, 94 % for history turns; T6/T9 18 %, their texts never write "?"), T2b compares readings
+without final punctuation; T9 "nhe" -> "nha", T9 rows with a regional word the city rarely uses dropped (94).
+Fourth (final) Opus pass, seed 21: every fix verified on the full files with counts (0 midnight, 0 lower-case targets,
+0 T9 key sets outside train's gold, 0 rare regional words in T7/T8), 0 WRONG in 20 rows per type; remaining gaps are
+mild style (capitalised values mid-sentence in T8/T9 ~10 %, T6/T9 short with no history: structural, accepted).
+Verdict: READY TO TRAIN.
+Trainability (train.py's own loader and stream order, CPU): full 6,656 rows -> 2,080 steps at 4 items/step, fold 0
+5,233 rows -> 1,636 steps, every new row exactly once, 0 fold-0 rows from the 386 validation samples (train refuses
+them anyway); tests/test_stream.py 7 passed; gate G1-G7 all pass; encode_check 0 errors.
+Result: mix full **6,656 rows, 12.30 M Qwen tokens** (fold 0 5,233 rows, 9.53 M); asks 10.1 % (train 14.0 %), no-call
+8.2 % (cap 8.2 %); copies of one answer per train sample 1: 225, 2: 232, 3: 938 (cap 3 holds; with the train original
+at most 4, 3 sources 5 via a T9 row equal to its source); 4,052 distinct answers in 6,656 rows (61 %).
+Per model: ~15.4 M tokens with 20 % replay, ~18.5 h on one T4 at plan3_final's rate (plan said 31.7 h).
+sha256 (16 hex) full: t2a 1aff4d7623135dd7, t2b 99c58cbb0c8fbe4b, t3 b59b22f7538b8348, t4 476db2bc4757f868,
+t5 de4e6e93a3a10b11, t6 12f91d9bf38c37a7, t7 0dc6170de2466c82, t8 e16eebd4d28697b9, t9 b175bfb8a546a6cb;
+fold 0: t2a 812d2b04aac1664f, t2b c7fea4d13cbbdc94, t3 07b958392b6baaab, t4 3512cdb358a8e2b5, t5 59d8d1eab3db256b,
+t6 0cb05bcabd3000bb, t7 f2aa9bf8f935a99b, t8 40788e4a10137e84, t9 8296dda61da5e8d9.
+Decision: KEEP, data v4 frozen. Whether the new data raises the score is the fold-0 pilot's question (plan3_final §3).

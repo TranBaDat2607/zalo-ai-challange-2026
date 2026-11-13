@@ -13,6 +13,7 @@ real readings, so it adds something T2a does not have. The gold calls stay as th
 import argparse
 import json
 import random
+import re
 
 import common
 
@@ -24,7 +25,8 @@ def build(rows: list, noise, readings: dict, avg5: dict, per: int, seed: int, ca
     for r in rows:
         clips = common.prompts.gold_transcripts(r)
         keep = common.protected(r)
-        known = {readings[n].get(r["audio"]) for n in SINGLES} | {r["audio_text"]}
+        bare = lambda t: re.sub(r"[.?!…\s]+$", "", t or "")  # noqa: E731  a "?" alone is no new hearing
+        known = {bare(readings[n].get(r["audio"])) for n in SINGLES} | {bare(r["audio_text"])}
         got = 0
         # 13 Nov Opus review: one simulation per variant, no retries (retrying forced errors onto the verbs of short,
         # easy requests); when the averaged reading has no meaningful error, the noise goes onto that reading, so the
@@ -37,9 +39,9 @@ def build(rows: list, noise, readings: dict, avg5: dict, per: int, seed: int, ca
             # the history as the speech model heard it (avg5, what the test shows); the latest request simulated
             texts = {a: avg5[a] for a in clips if a != r["audio"]}
             texts[r["audio"]] = noise.apply(base, rng, keep)
-            if texts[r["audio"]] in known:  # unchanged or a real reading: no new hearing, try again
+            if bare(texts[r["audio"]]) in known:  # unchanged or a real reading: no new hearing
                 continue
-            known.add(texts[r["audio"]])
+            known.add(bare(texts[r["audio"]]))
             if common.value_lost(r, texts, catalog):
                 continue
             out.append(common.conv("T2b", r, texts))

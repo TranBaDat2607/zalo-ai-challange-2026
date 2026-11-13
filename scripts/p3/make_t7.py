@@ -105,9 +105,9 @@ def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = froz
             # a label value copied with its capital ("nhắc Đem máy sấy") goes back to the request's own casing
             text = common.match_case(text, [r["audio_text"]], r["label"]["tool_calls"])
             text = common.match_spelling(text, [r["audio_text"]], r["label"]["tool_calls"], forms)  # hòa -> hoà
-            text = review_rules.fix_format(review_rules.keep_helper(
+            text = review_rules.fix_format(review_rules.keep_ending(r["audio_text"], review_rules.keep_helper(
                 r["audio_text"], text, (r["context"].get("user_profile") or {}).get("city", ""),
-                random.Random(f"helper:{r['id']}:{text}")))
+                random.Random(f"helper:{r['id']}:{text}"))))
             hist = [avg5.get(h["audio"], h.get("audio_text", "")) for h in r["history"] if h["role"] == "user"]
             why = review_rules.style_problem(r["audio_text"], text, r, hist)  # 13 Nov Opus review
             if why:
@@ -129,6 +129,7 @@ def main() -> None:
     import verb_review
     drop = verb_review.different()
     print(json.dumps({"judged_different_action": len(drop)}))
+    review_rules.set_marker_rates(d["rows"])
     for name, rows in common.pools(d):
         noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, unchanged ones included
         out = build(rows, noise, d["avg5"], para, 71, drop)

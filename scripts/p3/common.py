@@ -105,6 +105,22 @@ def value_lost(item: dict, texts: dict, catalog: dict) -> str:
     return ""
 
 
+QUESTION = re.compile(r"(bao nhiêu|mấy giờ|có\b.*\bkhông\W*$|chưa\W*$|ở đâu|thế nào|ra sao|nào không)", re.I)
+# avg5 ends a question-like history turn with "?" 94 % (703 train turns). For the latest request a gold "." becomes "?"
+# only 4 % (3 of 72, final check 13 Nov); the 21 % overall comes from golds that already end in "?". Templates and
+# Gemini texts (T6, T9) never write "?", so they take the overall 18 %.
+QUESTION_MARK = 0.04
+QUESTION_MARK_SYNTH = 0.18
+QUESTION_MARK_HISTORY = 0.94
+
+
+def asr_question(text: str, rng: random.Random, rate: float = QUESTION_MARK) -> str:
+    """Third Opus review: the speech model writes "?" after a question; simulated readings kept the gold "."."""
+    if QUESTION.search(text) and re.search(r"[.…]$", text) and rng.random() < rate:
+        return re.sub(r"[.…]$", "?", text)
+    return text
+
+
 def tidy_punct(text: str) -> str:
     """After a dropped word: no " ,", no ", ,", no text opening with punctuation; capital first letter."""
     out = " ".join(text.split())
@@ -121,7 +137,7 @@ def noisy(text: str, noise: ConfusionNoise, rng: random.Random, keep: set) -> st
     def one(m):
         w = m.group()
         return w if w.lower() in keep or any(c.isdigit() for c in w) else noise.word(w, rng)
-    return tidy_punct(_WORD.sub(one, text))
+    return asr_question(tidy_punct(_WORD.sub(one, text)), rng)
 
 
 def conv(kind: str, row: dict, texts: dict, item: dict = None, **extra) -> dict:
@@ -211,7 +227,7 @@ class RealNoise:
         self.table, self.k_dist = clean, k_dist
         self.rate = {u: errs[u] * len(clean[u]) / len(table[u]) / (seen.get(u, 0) + self.PRIOR) for u in clean}
 
-    def apply(self, text: str, rng: random.Random, keep: set) -> str:
+    def apply(self, text: str, rng: random.Random, keep: set, qmark: float = None) -> str:
         """One simulated reading of ``text``; protected words and digits are never changed (often unchanged: the
         caller decides whether it needs an error)."""
         text = unicodedata.normalize("NFC", text)
@@ -229,7 +245,7 @@ class RealNoise:
             out.append(text[last:m.start()] + v)
             last = m.end()
         out.append(text[last:])
-        return tidy_punct("".join(out))
+        return asr_question(tidy_punct("".join(out)), rng, QUESTION_MARK if qmark is None else qmark)
 
 
 def real_noise_from(rows: list, avg5: dict) -> RealNoise:

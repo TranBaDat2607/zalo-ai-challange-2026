@@ -559,6 +559,7 @@ def collect(args) -> None:
 
 def build(args) -> None:
     d = common.load()
+    review_rules.set_marker_rates(d["rows"])
     swaps = [json.loads(x) for x in SWAPS.read_text(encoding="utf-8").splitlines()]
     if SWAPS_TIME.exists():
         swaps += [json.loads(x) for x in SWAPS_TIME.read_text(encoding="utf-8").splitlines()]
@@ -622,6 +623,8 @@ def build(args) -> None:
                 dropped["more than 2 per source and kind"] += 1
                 continue
             per_kind[(s["source"], s["kind"])] += 1
+            text = text[:1].upper() + text[1:]  # third review: substitutions kept a lower-case start
+            item["audio_text"] = text
             texts[item["audio"]] = noise.apply(asr_numbers_like(text, rng, shares), rng, common.protected(item))
             out.append(common.conv("T8", r, texts, item=item, swap=s["kind"], style=style))
             kinds[f"{s['kind']}/{'gemini' if style != 'subst' else 'subst'}"] += 1
