@@ -4157,3 +4157,20 @@ Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real 
   - 2 doubtful verb changes Gemini kept (log above).
 - The remaining question, whether same-answer rewordings teach anything beyond memorising, is the pilot's job: A vs A'
   (A without T7) on 386 fold-0 samples, rules fixed in `plan3_final.md`.
+
+### 13 Nov: T2b review → hearing noise v2 (per-word rates, per-request difficulty)
+
+- Found: with noise v1 (k drawn from the real distribution, then forced onto any request, >= 1 for T2b), errors on
+  key words (gọi, nhắn, nhắc, tối/tôi, ví, mai, đặt, chuyển, ...) were 17.0 % of T2b errors against 10.6 % in real
+  readings that have an error, per word 2-8x; 23.4 % of T2b rows had one (real 16.5 %). Cause: easy requests (only
+  common words) were forced to carry errors, which then fell on their few common words; real readings rarely err there.
+  History clips were also noised or shown as gold text (615 clips), never what the test shows.
+- Fix (`common.RealNoise` v2, used by T2b and T7): each occurrence misheard with its measured rate (errors / seen + 1)
+  times a per-request difficulty ~ Gamma(1.2) × 1.1, fitted so the count of meaningful errors per latest request is
+  60.5/23.5/9.3/4.4/1.4/1.0 % (real 60.0/23.6/10.4/3.7/1.5/0.8). T2b: up to 6 simulations per sample, first one that
+  changes the latest request and differs from the real readings is kept; history = real avg5 readings.
+- Check after: key-word share of errors 12.4 % (real 10.6 %), rows with a key-word error 18.3 % (real 16.5 %). T2b
+  keeps the samples real readings get wrong more often (real error rate of kept sources 43 %, left out 21 %).
+  T2b 1,545 → **1,319** rows (226 easy samples get no hearing), fold 0 980.
+- Gate passes; mix (cap 3): full **10,456 rows, 18.68 M Qwen tokens** (encode 0 errors), T2b 851 in the mix, asks
+  11.2 %, no call 7.6 %.
