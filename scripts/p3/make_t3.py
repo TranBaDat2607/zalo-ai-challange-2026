@@ -31,8 +31,39 @@ READS = ["avg5", "medium", "medium10", "b", "s2027", "s2028"]
 SYNTH = common.REPO / "src" / "lifemate" / "synth_samples.jsonl"
 
 
+LOOKUP = [{"reminders.list", "tasks.list", "calendar.list_events", "video_meeting.list_meetings", "alarm.list"},
+          {"sms.read_recent", "chat_ott.list_chats", "email.list"}]
+CONTACT_SAID = re.compile(r"danh bạ|liên lạc|liên hệ|số điện thoại|số của")
+
+
 def apps_of(row: dict) -> set:
-    return {c["name"].split(".")[0] for c in row["label"]["tool_calls"]} - {"sys"}
+    """Apps the calls use, the app an ask is for included (13 Nov review: a phone.call ask needs a phone app)."""
+    out = set()
+    for c in row["label"]["tool_calls"]:
+        name = c["name"] if c["name"] != "sys.ask_missing_info" else str((c.get("arguments") or {}).get("tool_name", ""))
+        out.add(name.split(".")[0])
+    return out - {"sys", ""}
+
+
+def none_ok(row: dict) -> bool:
+    """A request that can be a "none" drill: one app besides contacts, no condition, and no contacts part that
+    stays doable (a contacts write, or the request asks for the contact itself)."""
+    apps = apps_of(row)
+    if len(apps - {"contacts"}) != 1 or re.search(r"(?<![\wÀ-ỹ])nếu(?![\wÀ-ỹ])", row["audio_text"].lower()):
+        return False
+    if any(c["name"].startswith("contacts.") and c["name"] != "contacts.search" for c in row["label"]["tool_calls"]):
+        return False
+    return not CONTACT_SAID.search(row["audio_text"].lower())
+
+
+def sibling_added(tool: str, src_apps: set, installed: set) -> bool:
+    """A lookup drill whose context installs a sibling source the request's own context lacked: where to look
+    becomes a guess (13 Nov review, 26 drills)."""
+    for g in LOOKUP:
+        if tool in g:
+            sib = {t.split(".")[0] for t in g} - {tool.split(".")[0]}
+            return bool((sib & installed) - src_apps)
+    return False
 
 
 def requests(rows: list, synth: list, readings: dict, noise, seed: int) -> list:
@@ -43,7 +74,8 @@ def requests(rows: list, synth: list, readings: dict, noise, seed: int) -> list:
         if r["history"] or not calls or calls[0]["name"].startswith("sys."):
             continue
         apps = apps_of(r)
-        single = len(apps - {"contacts"}) == 1 and not re.search(r"(?<![\wÀ-ỹ])nếu(?![\wÀ-ỹ])", r["audio_text"].lower())
+        single = none_ok(r)
+        src = set(r["context"]["installed_apps"])
         if r["id"].startswith("synth"):
             keep = common.protected(r)
             texts = {common.noisy(asr_numbers(r["audio_text"], random.Random(f"{seed}:{r['id']}:n{k}")), noise,
@@ -51,7 +83,7 @@ def requests(rows: list, synth: list, readings: dict, noise, seed: int) -> list:
         else:
             texts = {readings[n][r["audio"]] for n in READS}  # the real readings only: paraphrases carry T7's
             # politeness drift (gate G4), and tool choice needs the real hearings, not more wordings, so T7 stays out
-        out += [(t, calls[0]["name"], apps, single) for t in sorted(texts)]
+        out += [(t, calls[0]["name"], apps, single, src) for t in sorted(texts)]
     # a tool with very few requests (alarm.list, video_meeting.create: one train sample each) gets more hearings of
     # its gold text, so it still reaches MIN_DRILLS (gate G7); the answer and the protected words stay the same
     count = Counter(q[1] for q in out)
@@ -61,14 +93,14 @@ def requests(rows: list, synth: list, readings: dict, noise, seed: int) -> list:
             continue
         tool, keep, have = calls[0]["name"], common.protected(r), {q[0] for q in out if q[1] == calls[0]["name"]}
         apps = apps_of(r)
-        single = len(apps - {"contacts"}) == 1 and not re.search(r"(?<![\wÀ-ỹ])nếu(?![\wÀ-ỹ])", r["audio_text"].lower())
+        single, src = none_ok(r), set(r["context"]["installed_apps"])
         for k in range(40):
             if count[tool] >= MIN_DRILLS + 1:
                 break
             t = common.noisy(r["audio_text"], noise, random.Random(f"{seed}:{r['id']}:g{k}"), keep)
             if t not in have:
                 have.add(t)
-                out.append((t, tool, apps, single))
+                out.append((t, tool, apps, single, src))
                 count[tool] += 1
     return out
 
@@ -95,18 +127,17 @@ def build(rows: list, synth: list, contexts: list, readings: dict, noise, args, 
             ctx["installed_apps"].pop(app, None)
         installed = set(ctx["installed_apps"])
         drills = []
-        if rng.random() < 0.35:  # one out-of-scope request in a third of the packs: ~7 % "none", as in train
+        if rng.random() < 0.28:  # one out-of-scope request in about a quarter of the packs: ~7 % "none", as in train
             for tool in sorted(by_tool, key=lambda t: -len(by_tool[t])):  # from the tools with most requests left
                 q = next((q for q in by_tool[tool] if q[3] and not (group_of(next(iter(q[2] - {"contacts"}))) & installed)), None)
                 if q:
                     by_tool[tool].remove(q)
                     drills.append({"text": q[0], "tool": "none"})
-                    nones += 1
                     break
         for tool in sorted(by_tool, key=lambda t: (used_tool[t], rng.random())):
             if len(drills) >= args.per_pack:
                 break
-            q = next((q for q in by_tool[tool] if q[2] <= installed), None)
+            q = next((q for q in by_tool[tool] if q[2] <= installed and not sibling_added(q[1], q[4], installed)), None)
             if q:
                 by_tool[tool].remove(q)
                 drills.append({"text": q[0], "tool": q[1]})
@@ -114,6 +145,7 @@ def build(rows: list, synth: list, contexts: list, readings: dict, noise, args, 
         if len(drills) < 3:
             continue
         rng.shuffle(drills)
+        nones += sum(x["tool"] == "none" for x in drills)
         packs.append({"kind": "tools", "type": "T3", "pack": {"context": ctx, "drills": drills}})
     total = sum(used_tool.values())
     return packs, {"packs": len(packs), "drills": total + nones, "none": nones, "tools": len(used_tool),

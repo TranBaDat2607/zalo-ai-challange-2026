@@ -309,7 +309,10 @@ def main() -> None:
             # affected, so for T7 the particle share is reported, not enforced. It is label-neutral (the answer is the
             # tool calls, and the restatement target is the variant as said). in_vocab and the per-unit number mix stay
             # hard for every file.
-            particle_ok = kind in GEMINI_TEXT or abs(st["particle"] - st["particle_ref"]) <= 0.05
+            # tolerance 0.05, or two standard errors for small files (T4: 36 rows, one SE ~ 0.065)
+            p_ref = st["particle_ref"]
+            tol = max(0.05, 2 * (p_ref * (1 - p_ref) / max(len(texts), 1)) ** 0.5)
+            particle_ok = kind in GEMINI_TEXT or abs(st["particle"] - p_ref) <= tol
             info = {"rows": len(rows), "kept": len(kept), "dropped": {g: len(v) for g, v in fails.items()},
                     "examples": {g: v[:4] for g, v in fails.items()}, "G4": st,
                     "G4_particle_reported": kind in GEMINI_TEXT,

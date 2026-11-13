@@ -77,7 +77,39 @@ def protected(row: dict) -> set:
         for v in (call.get("arguments") or {}).values():
             if isinstance(v, str) and v.lower() in low:
                 keep |= {w.lower() for w in _WORD.findall(v)}
+            if isinstance(v, str) and re.match(r"\d{4}-\d\d-\d\dT", v):
+                keep |= TIME_WORDS  # 13 Nov review: "tối mai" -> "tối mười", "sáu giờ tối" -> "sáu giờ với"
     return keep
+
+
+def value_lost(item: dict, texts: dict, catalog: dict) -> str:
+    """An exactly scored value the request says that the shown texts, context, history and earlier results no longer
+    carry: an integer argument said in the request, or the clock hour of a time argument. '' when none."""
+    calls, res = item["label"]["tool_calls"], item["label"]["tool_results"]
+    said = _said(item["audio_text"])
+    # not the context: its timestamps put every small number in the pool
+    base = _said(" ".join(texts.values())) | _nums(json.dumps([h.get("tool_calls") for h in item["history"]],
+                                                              ensure_ascii=False))
+    for i, c in enumerate(calls):
+        pool = base | _nums(json.dumps(res[:i], ensure_ascii=False))
+        for k, v in (c.get("arguments") or {}).items():
+            if isinstance(v, int) and not isinstance(v, bool) and str(v) in said and str(v) not in pool:
+                return f"{c['name']}.{k}={v}"
+            if isinstance(v, str) and re.match(r"\d{4}-\d\d-\d\dT(\d\d)", v):
+                h = int(v[11:13])
+                hs = {str(h), str(h % 12 or 12)}
+                if hs & said and not hs & pool:
+                    return f"{c['name']}.{k} hour {h}"
+    return ""
+
+
+def tidy_punct(text: str) -> str:
+    """After a dropped word: no " ,", no ", ,", no text opening with punctuation; capital first letter."""
+    out = " ".join(text.split())
+    out = re.sub(r"\s+([,.!?…])", r"\1", out)
+    out = re.sub(r"([,.!?…])(?:\s*[,])+", r"\1", out)
+    out = re.sub(r"^[\s,.;:!?…]+", "", out)
+    return out[:1].upper() + out[1:]
 
 
 def noisy(text: str, noise: ConfusionNoise, rng: random.Random, keep: set) -> str:
@@ -87,7 +119,7 @@ def noisy(text: str, noise: ConfusionNoise, rng: random.Random, keep: set) -> st
     def one(m):
         w = m.group()
         return w if w.lower() in keep or any(c.isdigit() for c in w) else noise.word(w, rng)
-    return " ".join(_WORD.sub(one, text).split())
+    return tidy_punct(_WORD.sub(one, text))
 
 
 def conv(kind: str, row: dict, texts: dict, item: dict = None, **extra) -> dict:
@@ -108,10 +140,15 @@ def write(name: str, rows: list) -> None:
 # dropped fillers; and it drew errors word by word, so 4+ errors per request (17.5 % of real latest readings) were rare
 # (1.5 %). RealNoise keeps the confusions that change a word and draws the number of errors per request from the real
 # readings' distribution of such errors.
+NUMBER_WORDS = {"không", "một", "mốt", "hai", "ba", "bốn", "tư", "năm", "lăm", "sáu", "bảy", "tám", "chín", "mười",
+                "mươi", "trăm", "nghìn", "ngàn", "triệu", "linh", "lẻ", "rưỡi"}
+TIME_WORDS = {"sáng", "trưa", "chiều", "tối", "đêm", "khuya", "mai", "nay", "mốt", "kia", "qua", "giờ", "phút", "thứ",
+              "tuần", "tháng", "ngày", "hôm"}
 PARTICLES = {"nhé", "nha", "nhá", "nghe", "nghen", "nhen", "hen", "ạ", "à", "á", "ha", "hả", "hở", "nhỉ", "hỉ", "nè",
              "đi", "đó", "đấy", "ấy", "vậy", "thế", "nhứt", "hông", "không", "chứ", "luôn", "với"}
 SAME_WORD = [{"tôi", "tui"}, {"giúp", "giùm", "dùm", "hộ"}, {"không", "hông", "hổng", "hong"}, {"vậy", "dậy", "zậy"},
-             {"gì", "chi"}, {"này", "nầy"}, {"nghìn", "ngàn"}, {"ơi", "ới"}]
+             {"gì", "chi"}, {"này", "nầy"}, {"nghìn", "ngàn"}, {"ơi", "ới"}, {"mẹ", "mạ"}, {"nớ", "đó", "đấy"},
+             {"ni", "này", "nay"}]
 DROP_OK = PARTICLES | {"cho", "em", "anh", "chị", "mình", "ơi", "cái", "thì", "là", "mà", "rồi", "nữa", "này"}
 _TONES = {"̀", "́", "̉", "̃", "̣"}
 
@@ -157,8 +194,18 @@ class RealNoise:
     SHAPE, SCALE, PRIOR = 1.2, 1.1, 1.0
 
     def __init__(self, table: dict, errs: dict, seen: dict, k_dist: list):
-        self.table, self.k_dist = table, k_dist
-        self.rate = {u: errs[u] / (seen.get(u, 0) + self.PRIOR) for u in table}
+        from collections import Counter
+        clean = {}
+        for u, vs in table.items():
+            pairs = Counter(vs)
+            # 13 Nov Opus review: no number word made from a non-number unless the pair was seen twice (mưa → mười,
+            # chị → chín), no particle turned into a content word (alignment slips such as ạ → hoà)
+            keep = [v for v in vs if not (v in NUMBER_WORDS and u not in NUMBER_WORDS and pairs[v] < 2)
+                    and not (u in PARTICLES and v and v not in PARTICLES)]
+            if keep:
+                clean[u] = keep
+        self.table, self.k_dist = clean, k_dist
+        self.rate = {u: errs[u] * len(clean[u]) / len(table[u]) / (seen.get(u, 0) + self.PRIOR) for u in clean}
 
     def apply(self, text: str, rng: random.Random, keep: set) -> str:
         """One simulated reading of ``text``; protected words and digits are never changed (often unchanged: the
@@ -178,7 +225,7 @@ class RealNoise:
             out.append(text[last:m.start()] + v)
             last = m.end()
         out.append(text[last:])
-        return " ".join("".join(out).split())
+        return tidy_punct("".join(out))
 
 
 def real_noise_from(rows: list, avg5: dict) -> RealNoise:

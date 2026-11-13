@@ -80,7 +80,9 @@ def main() -> None:
         asks = sum(behaviour(r)[0] for r in convs)
         nones = sum(behaviour(r)[1] for r in convs)
         if "t5" in rows and convs and nones / len(convs) > 0.072 + 0.01:
-            extra = nones - int((0.072 + 0.01) * len(convs))
+            # dropping a T5 row lowers the conversation count too: (n - e) / (N - e) <= cap  =>  e >= (n - cap N) / (1 - cap)
+            cap = 0.072 + 0.01
+            extra = -int(-(nones - cap * len(convs)) // (1 - cap))
             drop = set(id(r) for r in rng.sample(rows["t5"], min(extra, len(rows["t5"]))))
             rows["t5"] = [r for r in rows["t5"] if id(r) not in drop]
             convs = [r for t in rows for r in rows[t] if r["kind"] == "conv"]

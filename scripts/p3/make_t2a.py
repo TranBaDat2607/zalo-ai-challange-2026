@@ -16,6 +16,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 from lifemate import data, prompts  # noqa: E402
+import common  # noqa: E402
 
 READINGS = REPO / "outputs" / "readings"
 TRAINED = "medium"
@@ -28,17 +29,30 @@ def main() -> None:
     trained = json.loads((READINGS / f"{TRAINED}_train.json").read_text(encoding="utf-8"))
     singles = {n: json.loads((READINGS / f"{n}_train.json").read_text(encoding="utf-8")) for n in SINGLES}
     hold = data.id_set("splits")
-    out, same = [], 0
+    out, same, drops = [], 0, {"same words as gold": 0, "same words as medium": 0, "exact value lost": 0}
+    catalog = {}
     for r in rows:
-        clips = list(prompts.gold_transcripts(r))
-        seen = {tuple(trained[a] for a in clips)}
+        gold = prompts.gold_transcripts(r)
+        clips = list(gold)
+        # 13 Nov Opus review: a variant counts only when its words differ (punctuation and case alone teach nothing),
+        # and not when it is word for word the gold text (the replay's gold-text rows already hold it)
+        wkey = lambda texts: tuple(tuple(common._WORD.findall(t.lower())) for t in texts)  # noqa: E731
+        seen = {wkey(trained[a] for a in clips)}
+        gold_key = wkey(gold[a] for a in clips)
         for n in SINGLES:
             texts = {a: singles[n][a] for a in clips}
-            key = tuple(texts.values())
+            key = wkey(texts.values())
             if key in seen:
                 same += 1
+                drops["same words as medium"] += key == wkey(trained[a] for a in clips)
                 continue
             seen.add(key)
+            if key == gold_key:
+                drops["same words as gold"] += 1
+                continue
+            if common.value_lost(r, texts, catalog):
+                drops["exact value lost"] += 1
+                continue
             out.append({"kind": "conv", "type": "T2a", "source": r["id"], "reading": n, "item": r, "texts": texts})
     OUT.mkdir(parents=True, exist_ok=True)
     for name, keep in (("full", out), ("fold0", [x for x in out if x["source"] not in hold])):
@@ -46,7 +60,7 @@ def main() -> None:
             for x in keep:
                 f.write(json.dumps(x, ensure_ascii=False) + "\n")
         print(f"t2a_{name}: {len(keep)} rows")
-    print(json.dumps({"samples": len(rows), "variants": len(out), "dropped_same_text": same,
+    print(json.dumps({"samples": len(rows), "variants": len(out), "dropped_same_text": same, "drops": drops,
                       "per_reading": {n: sum(x["reading"] == n for x in out) for n in SINGLES}}))
 
 
