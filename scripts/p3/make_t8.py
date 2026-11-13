@@ -585,6 +585,7 @@ def build(args) -> None:
                 fixed = say_like(s["old"], s["value"][1], 1, random.Random(0))
                 if fixed != s["new"] and re.match(r"\d", fixed):
                     text = re.sub(re.escape(s["new"]), fixed, text, flags=re.I)
+            text = common.match_case(text, [r["audio_text"]], s["calls"])  # label capitals back to the request's casing
             item = copy.deepcopy(r)
             item["audio_text"] = text
             item["label"] = {"tool_calls": s["calls"], "tool_results": s["results"]}

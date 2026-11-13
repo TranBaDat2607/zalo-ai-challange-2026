@@ -57,19 +57,44 @@ def fillers_only(source: str, variant: str) -> bool:
     return all(w in FILLERS for op, i1, i2, j1, j2 in ops if op != "equal" for w in a[i1:i2] + b[j1:j2])
 
 
-def build(rows: list, noise, avg5: dict, para: dict, seed: int) -> list:
+# Regional markers: real train requests carry 0/1/2/3/4 of them in 72/17/8.5/2.1/0.4 % of cases; Gemini's Trung and
+# Nam rewordings piled them up (4+ in 6.9 % of variants). A variant with 4+ markers, or 3+ more than its source, says a
+# request in a way no speaker in the data does (13 Nov review, item 3) and is dropped; the text itself is never edited.
+MARKERS = {"nớ", "mô", "rứa", "tê", "răng", "hỉ", "mần", "bả", "lận", "ni", "nghen", "chừ", "ri", "nì", "hè", "nhứt",
+           "hổng", "hông", "dzậy", "zậy", "nhen", "bển", "trển", "dìa", "dô", "hen", "tui", "nè", "ổng", "chớ", "hử",
+           "đặng", "giùm", "dùm", "coi", "nỏ"}
+
+
+def markers(text: str) -> int:
+    return sum(w in MARKERS for w in _W.findall(text.lower()))
+
+
+def overdone(source: str, variant: str) -> bool:
+    return markers(variant) >= 4 or markers(variant) - markers(source) >= 3
+
+
+def usable(r: dict, para: dict, drop: set) -> list:
+    """The kept variants of row r: not filler-only, not overdone, not judged a different action (verb_review)."""
+    import agy_review
+    return [(st, t) for st, t in para.get(r["id"]) or [] if not fillers_only(r["audio_text"], t)
+            and not overdone(r["audio_text"], t) and agy_review.key(r["id"], st, t) not in drop]
+
+
+def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = frozenset()) -> list:
     out = []
     for r in rows:
-        variants = [(st, t) for st, t in para.get(r["id"]) or [] if not fillers_only(r["audio_text"], t)]
+        variants = usable(r, para, drop)
         if not variants:
             continue
         keep = common.protected(r)
         for style, text in variants:
             item = copy.deepcopy(r)
+            # a label value copied with its capital ("nhắc Đem máy sấy") goes back to the request's own casing
+            text = common.match_case(text, [r["audio_text"]], r["label"]["tool_calls"])
             item["audio_text"] = text  # the restatement target
             rng = random.Random(f"{seed}:{r['id']}:{style}")
             texts = {a: avg5[a] for a in common.prompts.gold_transcripts(r) if a != item["audio"]}
-            texts[item["audio"]] = common.noisy(asr_numbers(text, rng), noise, rng, keep)
+            texts[item["audio"]] = noise.apply(asr_numbers(text, rng), rng, keep)
             out.append(common.conv("T7", r, texts, item=item, style=style))
     return out
 
@@ -78,9 +103,12 @@ def main() -> None:
     d = common.load()
     para = paraphrases()
     print(json.dumps({"samples_with_paraphrases": len(para), "variants": sum(len(v) for v in para.values())}))
+    import verb_review
+    drop = verb_review.different()
+    print(json.dumps({"judged_different_action": len(drop)}))
     for name, rows in common.pools(d):
-        noise = common.noise_from(rows, d["avg5"])
-        out = build(rows, noise, d["avg5"], para, 71)
+        noise = common.real_noise_from(rows, d["avg5"])  # k errors per request from the real distribution, 0 included
+        out = build(rows, noise, d["avg5"], para, 71, drop)
         common.write(f"t7_{name}", out)
 
 
