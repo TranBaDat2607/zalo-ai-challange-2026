@@ -4370,3 +4370,29 @@ Reading: the data trains mechanically as planned (one pass, no crash, asks in ra
 more replay; the only clear signal is that the new data costs B's gain on the six held-out apps. T7 (Gemini
 rewordings) is the worst part (A < A'). All differences except A vs B on held-out apps are inside the noise.
 Quota used: ~3.4 h on each of acc7/acc8/acc9. Outputs: `outputs/p3-pilot-{a,a2,b}/`.
+
+## 14 Nov 03:30 — T10 trial: Gemini requests for the 11 public-only apps, checked offline (no training, user's call)
+
+Why: the pilot lost points on apps the model had not seen, and the research read on 14 Nov (ToolACE, DIVE,
+arXiv 2601.17829, Spiegelhalter 2025) says new, diverse situations generalise, copies do not. T6 covers these apps with
+code templates only. The user asked for a trial batch and an offline data check instead of a training pilot (14 Nov).
+Design (`scripts/p3/make_t10.py`): 44 batches x 4 requests, 4 per app; app data from `make_synth.py`'s state code, specs
+from the public catalog, 3 real non-validation train examples with read-before-write; Gemini via agy writes, a blind
+Gemini pass answers, kept only on the same calls + simulator replay + T9's checks.
+Rules (fixed before the run), data OK for training when all hold:
+1. kept >= 40 % of generated requests; 2. every one of the 11 apps has >= 5 kept rows; 3. distinct tool sequences
+>= 50 % of rows, near-duplicate pairs (word Jaccard >= 0.8) <= 5 % of rows; 4. `data_gate.py` passes on t10_full;
+5. an Opus review of 40 random kept rows finds <= 2 WRONG (wrong call, wrong value, unnatural or un-Vietnamese request).
+Limit (stated before): an offline check shows the data is correct and varied, not that it raises the score; data v4
+passed every offline check and still lost the pilot.
+Result (14 Nov ~04:30): Gemini wrote 176 requests; 113 kept by judge + simulator (64 %; "no public-only app call" 35,
+"judge differs" 26), 103 after build (10 rare regional words), 99 after the gate (4 G2: full catalog names as search
+queries). Rules: 1 PASS (64 %); 2 FAIL (grocery 4, parking 5); 3 FAIL (distinct tool sequences 46.6 % < 50 %,
+near-duplicates 0 % pass); 4 FAIL (G4 in_vocab 0.963 < 0.97 from brand/model names, digits gap 0.118 > 0.10);
+5 FAIL (Opus, 40 rows: 6 WRONG, 21 STYLE, 13 OK; report in the session scratchpad `t10_review_report.md`).
+WRONG: stock symbols guessed from made-up company names (10 of 16 symbol calls ungrounded, checked by code: `symbol` has
+no x-ref so T9's id check skips it); one origin = full work address where the user named the school.
+STYLE: helper word not the city's (giùm 53 % of Hà Nội rows vs 3 % in train), tool descriptions echoed in the request
+(8/40), catalog names said with units/model codes (500ml, WH-CH520), the user saying their own profile data, 4 rows
+per batch with the same shape. **T10 as built: NOT OK for training.** Fixes are code-side (filters, prompt/page
+changes); rerun of the trial needs only agy quota.
