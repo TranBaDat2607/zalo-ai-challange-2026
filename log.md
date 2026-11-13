@@ -4555,3 +4555,8 @@ if it finds > 2 WRONG, both kernels are cancelled.
   the two-copy soup on public with 0019's settings (view of six readings, lookup 10, 2 shards). Change from the
   reviewer's K2 (four aux-full4 copies): 0019 is the best public model and keeps the view's +1.
 - Submit K2 only if K1 passes all five and K2 public >= 70.22 (0019 + 0.5); otherwise 0019 stays.
+Rule 5 re-review (40 fixed rows, seed 29): 1 WRONG, 4 STYLE, 35 OK -> PASSES (<= 2). WRONG t10b0347_3: a note saved
+from a departure read leaves out the time read and spells the stop out. STYLE: city lower-cased after "từ" (3 rows:
+"Huế", "Vinh" are in the lower-case word list and have no capitalised neighbour), one missing helper verb. Full-file
+notes from the reviewer (not fixed, kernels already running): "coi" opens 27 % of rows (train 6.7 %); "công thức X"
+requests split 14 search-only / 5 with recipes.get. Kernels continue.
