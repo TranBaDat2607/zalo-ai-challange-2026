@@ -4061,3 +4061,19 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
   0 and 20, 40 steps; RSS never forces more than 1 restart per run; kernel 2 logs "resumed from .../part: step 20" and
   ends at step 25. Fail on DDP (parity or speed) → plan section 8 fallback (single-GPU models); fail on resume → fix
   before Saturday.
+- **smoke1 result (13 Nov 13:50, COMPLETE, `outputs/smoke1/`):** all 5 steps exit 0 (22.8 / 12.5 / 6.8 / 7.0 / 0.1 min).
+  | check (rule) | one GPU | DDP | DDP stop 20 + resume | verdict |
+  |---|---|---|---|---|
+  | loss step 1 / 20 / 40 (within 2 %) | 0.0840 / 0.1924 / 0.1313 | 0.0841 / 0.1896 / 0.1321 | – / 0.1896 / 0.1326 | pass (max 1.5 %) |
+  | minutes for 40 steps (DDP ≤ one / 1.8) | 19.0 | 11.36 (1.67×) | 5.7 + 5.8 | **fail** (1.67 < 1.8) |
+  | rel weights vs DDP straight (< 0.10) | 0.366 | – | 0.219 | **fail** |
+  | resume (sessions 0 and 20, 40 steps) | | | started 0, 20; resumed at item 80 | pass |
+  | RAM (≤ 1 restart) | RSS 2.4 GB | 2.4 GB | 2.5 GB | pass |
+  Throughput: one T4 0.83 M tokens/h, DDP 1.34 M tokens/h; peak GPU 13.0 / 12.4 GB. The part run repeats the DDP
+  run's losses to 4 digits (0.0841, 0.1896), yet resumed vs straight is rel 0.22: a save/load alone moves the weights
+  that far, so rel measures GPU non-determinism amplified by Adam's early sign-like updates (v ≈ 0 for weak-gradient
+  entries), not a DDP error; the 0.10 threshold was set without a measured noise floor. By the pre-set rule the DDP
+  check FAILS (speed, rel); the decision goes to the user (see below).
+- **smoke2 result (13 Nov 13:57, COMPLETE, `outputs/smoke2/`):** attached `chmchm1201/lifemate-smoke1`, found
+  `/kaggle/input/notebooks/chmchm1201/lifemate-smoke1/part/state.pt`, resumed at step 20 / item 80, stopped at step 25,
+  exit 0 (4.3 min incl. model load); sessions [0→20, 20→25]. Cross-session resume: **pass**.
