@@ -575,6 +575,7 @@ def build(args) -> None:
     for name, rows in common.pools(d):
         ids = {r["id"] for r in rows}
         noise = common.noise_from(rows, d["avg5"])
+        forms = common.spelling_forms(rows, d["avg5"])
         out, kinds = [], Counter()
         for s in swaps:
             if s["source"] not in ids:
@@ -586,6 +587,7 @@ def build(args) -> None:
                 if fixed != s["new"] and re.match(r"\d", fixed):
                     text = re.sub(re.escape(s["new"]), fixed, text, flags=re.I)
             text = common.match_case(text, [r["audio_text"]], s["calls"])  # label capitals back to the request's casing
+            text = common.match_spelling(text, [r["audio_text"]], s["calls"], forms)  # hòa -> hoà
             item = copy.deepcopy(r)
             item["audio_text"] = text
             item["label"] = {"tool_calls": s["calls"], "tool_results": s["results"]}

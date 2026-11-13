@@ -4137,3 +4137,23 @@ passes. Mix (`make_mix.py --cap 3`): full **10,544 rows, 18.84 M Qwen tokens** (
 rows > 3,700 skipped by train), was 12,065 / 21.99 M at cap 4; type shares T7 29 %, T2a 16 %, T8 15 %, T2b 13 %, T6
 10 %, T9 10 %; asks 11.3 % (train 14.0 %), no call 7.6 % (train 7.2 %). Fold 0: 8,413 rows. With 20 % replay one
 model is ~28 h of one T4 (was ~33 h). Pilot slices (A, A' = A without T7) must be cut again from this mix.
+
+### 13 Nov: second T7 review (are the problems gone?)
+
+Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real train requests:
+- Meaning: every usable T7 variant has a Gemini "same request" verdict from the review loop (2,951/2,951; the 168
+  rows without a key are only texts changed by the casing fix). Plus the verb re-review above.
+- Surface statistics match real requests: length (median 23 vs 22 words, p90 35 vs 34), mid-sentence capitals per
+  request 3.37 vs 3.35, first words, no duplicate variants, 1-2 variants per source, styles Bắc/Trung/Nam 826/706/657.
+- **New problem found and fixed:** Gemini places tone marks the old way (hòa, hóa, xóa, khỏe; 189 tokens) where the
+  gold requests and the speech model write hoà, hoá, xoá, khoẻ (>= 90 %), and labels name devices "Điều hoà" (529
+  times): a model that restates "điều hòa" can copy it into an exact argument. `common.match_spelling` (code, spelling
+  only, in `make_t7`/`make_t8`) moves them to the data's form unless the request or a call argument uses Gemini's form:
+  T7 189 → 11, T8 → 12. T9 still has 33 (handle in the T9 review). Gate passes; mix unchanged (10,544 rows, 18.84 M).
+- Left as is (low risk to calls, text may not be edited, dropping would cost hundreds of rows):
+  - endings: 99 % of variants end in a particle (train 79 %); Bắc variants end in "ạ" 39 % of the time (train < 2 %);
+  - the speaker switches region between history and latest request in ~3 % of rows (T↔N 68);
+  - over-used words: tiện, trễ, liền, tui (2-6× train);
+  - 2 doubtful verb changes Gemini kept (log above).
+- The remaining question, whether same-answer rewordings teach anything beyond memorising, is the pilot's job: A vs A'
+  (A without T7) on 386 fold-0 samples, rules fixed in `plan3_final.md`.
