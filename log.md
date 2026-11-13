@@ -4077,3 +4077,12 @@ from aux-full4; stage 3-4 and final-model rules fixed in section 5.
 - **smoke2 result (13 Nov 13:57, COMPLETE, `outputs/smoke2/`):** attached `chmchm1201/lifemate-smoke1`, found
   `/kaggle/input/notebooks/chmchm1201/lifemate-smoke1/part/state.pt`, resumed at step 20 / item 80, stopped at step 25,
   exit 0 (4.3 min incl. model load); sessions [0→20, 20→25]. Cross-session resume: **pass**.
+
+### 13 Nov ~14:40 GMT+7: plan 3 final: 14 single-GPU models, soup 14 (`plan3_final.md`)
+- The user chose option 2 over DDP: one model per T4, a model that runs out of an account's quota moves its state to
+  another account. 7 pairs P1-P7 on acc2-acc8 (14 T4 in parallel), tails on acc8/acc9/main, done Sun ~23:20; soup of
+  every model with >= 90 % of the pass. Each model: 21.0 M new tokens + 20 % replay ≈ 26.3 M, ~31.7 h on one T4
+  (smoke1 rate 0.83 M tokens/h). Starts: aux-full4 s2026/s2027/s2028/s2029, seeds 3001-3014.
+- Tonight's fold-0 pilot A / A' / B (acc8 / acc9 / acc7) keeps plan 3's rule (best of A, A' >= 72.57, >= B + 0.5,
+  random half >= 75.97, asks 44 ± 10), single-GPU m1/m2 per branch, ~2.0 M token slice; also measures the real
+  tokens/h. Mid-run (67.71) and final (69.22) public rules unchanged.
