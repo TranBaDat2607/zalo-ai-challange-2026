@@ -4396,3 +4396,25 @@ STYLE: helper word not the city's (giùm 53 % of Hà Nội rows vs 3 % in train)
 (8/40), catalog names said with units/model codes (500ml, WH-CH520), the user saying their own profile data, 4 rows
 per batch with the same shape. **T10 as built: NOT OK for training.** Fixes are code-side (filters, prompt/page
 changes); rerun of the trial needs only agy quota.
+
+### 14 Nov ~05:00 — T10 trial 2 (user's go: "sửa 6 điểm rồi chạy lại mẻ thử")
+
+Fixes in `make_t10.py`, all code-side (no request text written): (1) `symbol` must be said in the request or read in an
+earlier result; writer told to say the ticker or read the portfolio; (2) per city: a helper word with its pronoun dropped
+so the share of rows with one matches the city's train share, the rest take the city's helper mix
+(`review_rules.CITY_HELPERS`), closing particle redrawn from the city's real closings; (3) a request sharing a 3-word
+run with its apps' tool descriptions is dropped unless real train requests say that run twice or more (train: 5.4 % of
+requests share one); (4) Gemini sees product names without pack size, unit or model code (the simulator's search still
+finds them, checked on 8 products); (5) requests saying the user's own name/address, or a place argument equal to the
+profile address without "nhà/chỗ làm/công ty", dropped; (6) each request gets a target tool in rotation over the app's
+tools, at most 2 rows per batch with one tool sequence. Trial 1 moved to `outputs/p3/t10_trial1/`.
+Rules unchanged (the five above), same size (44 batches x 4), new Opus review on 40 fresh rows.
+Result trial 2 (14 Nov ~05:40): 129 / 176 kept (73 %; judge differs 19, "?" 15, echoes a description 9), 114 after build
+(15 rare regional words), 114 after the gate. Rules: 1 PASS (73 %); 2 PASS (every app >= 8); 3 FAIL narrowly
+(distinct tool sequences 48.2 % < 50 %; near-duplicates 0); 4 PASS (in_vocab 0.972, digits gap 0.094); 5 FAIL (Opus,
+40 fresh rows: 5 WRONG, 15 STYLE, 20 OK; trial 1: 6 / 21 / 13). Trial-1 problems gone (0 guessed tickers, 0 unit/model
+names, 0 own name/street, 0 Hà Nội "giùm" in the sample). New WRONG: "nhà"/"chỗ làm" passed literally as a place
+argument (4 rows, confirmed by code: 4 in the whole file; train always passes the full profile address), and a bug of
+this build: dropping "giùm mình" then redrawing the closing "với" left a bare verb ("…, tra cứu.", 1 WRONG + 2 STYLE).
+STYLE left: profile pronoun mismatch (Bác Tư says "bác", train 3/188), two-word tool echoes ("điểm danh thói quen",
+"kết thúc đỗ xe"), "120000" / "29/3" written as digits, "liền" in Hà Nội. **T10 trial 2: NOT OK yet**; all fixes code-side.
