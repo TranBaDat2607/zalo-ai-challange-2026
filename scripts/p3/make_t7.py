@@ -19,6 +19,8 @@ import random
 from collections import defaultdict
 
 import common
+import review_rules
+from collections import Counter
 from make_t6 import asr_numbers
 
 PARA = common.OUT / "t7" / "paraphrases.jsonl"
@@ -82,6 +84,7 @@ def usable(r: dict, para: dict, drop: set) -> list:
 
 def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = frozenset()) -> list:
     out, forms = [], common.spelling_forms(rows, avg5)
+    dropped = Counter()
     for r in rows:
         variants = usable(r, para, drop)
         if not variants:
@@ -92,11 +95,18 @@ def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = froz
             # a label value copied with its capital ("nhắc Đem máy sấy") goes back to the request's own casing
             text = common.match_case(text, [r["audio_text"]], r["label"]["tool_calls"])
             text = common.match_spelling(text, [r["audio_text"]], r["label"]["tool_calls"], forms)  # hòa -> hoà
+            text = review_rules.fix_format(text)
+            hist = [avg5.get(h["audio"], h.get("audio_text", "")) for h in r["history"] if h["role"] == "user"]
+            why = review_rules.style_problem(r["audio_text"], text, r, hist)  # 13 Nov Opus review
+            if why:
+                dropped[why] += 1
+                continue
             item["audio_text"] = text  # the restatement target
             rng = random.Random(f"{seed}:{r['id']}:{style}")
             texts = {a: avg5[a] for a in common.prompts.gold_transcripts(r) if a != item["audio"]}
             texts[item["audio"]] = noise.apply(asr_numbers(text, rng), rng, keep)
             out.append(common.conv("T7", r, texts, item=item, style=style))
+    print(json.dumps({"t7_style_dropped": dropped}, ensure_ascii=False))
     return out
 
 

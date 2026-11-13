@@ -31,6 +31,7 @@ from pathlib import Path
 
 import common
 import make_t7
+import review_rules
 from make_t6 import SPAN as NUM_SPAN, asr_numbers  # noqa: F401
 from lifemate.drills import DIGIT_SHARE
 from lifemate.drills import parse_number, say_number
@@ -577,8 +578,8 @@ def build(args) -> None:
         ids = {r["id"] for r in rows}
         noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, as T2b/T7
         forms = common.spelling_forms(rows, d["avg5"])
-        out, kinds, dropped = [], Counter(), Counter()
-        for s in swaps:
+        out, kinds, dropped, per_kind = [], Counter(), Counter(), Counter()
+        for s in sorted(swaps, key=lambda s: random.Random(f"order:{s['id']}").random()):  # the cap keeps a random 2
             if s["source"] not in ids:
                 continue
             r = by_id[s["source"]]
@@ -600,9 +601,27 @@ def build(args) -> None:
             if common.ungrounded(item, {**texts, item["audio"]: text}) and not common.ungrounded(r, {r["audio"]: r["audio_text"]}):
                 dropped["stale or unsourced value"] += 1
                 continue
-            if style != "subst" and make_t7.overdone(s["text"], text):
-                dropped["overdone style"] += 1
+            why = review_rules.swap_problem(r, item, s["kind"])  # 13 Nov Opus review: label-breaking swaps
+            if why:
+                dropped[why] += 1
                 continue
+            if style != "subst":  # a Gemini rewording with a style habit falls back to the plain substitution
+                text = review_rules.fix_format(text)
+                hist = [d["avg5"].get(h["audio"], h.get("audio_text", "")) for h in r["history"] if h["role"] == "user"]
+                habit = "overdone style" if make_t7.overdone(s["text"], text) else \
+                    review_rules.style_problem(s["text"], text, item, hist)
+                if habit:
+                    dropped[f"rewording -> substitution ({habit})"] += 1
+                    style, text = "subst", common.match_case(s["text"], [r["audio_text"]], s["calls"])
+                item["audio_text"] = text
+                why = review_rules.swap_problem(r, item, s["kind"])
+                if why:
+                    dropped[why] += 1
+                    continue
+            if per_kind[(s["source"], s["kind"])] >= 2:  # one source's swaps of one kind differ by one word: 2 at most
+                dropped["more than 2 per source and kind"] += 1
+                continue
+            per_kind[(s["source"], s["kind"])] += 1
             texts[item["audio"]] = noise.apply(asr_numbers_like(text, rng, shares), rng, common.protected(item))
             out.append(common.conv("T8", r, texts, item=item, swap=s["kind"], style=style))
             kinds[f"{s['kind']}/{'gemini' if style != 'subst' else 'subst'}"] += 1

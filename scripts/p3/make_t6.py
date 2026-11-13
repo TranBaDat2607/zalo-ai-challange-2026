@@ -11,6 +11,7 @@ synth_samples.jsonl (trained by the recipe) or earlier in this file are dropped.
 the validation clips).
 """
 import argparse
+import collections
 import json
 import random
 import re
@@ -58,6 +59,51 @@ def address_clash(text: str) -> bool:
     return bool(selves & called)
 
 
+OPENER = re.compile(r"^(?:(?:em|bạn|trợ lý)\s+ơi|ờ\s+à|này|ơi|à|ờ)\s*,\s*", re.I)
+STACK = re.compile(r"(?<![\wÀ-ỹ])(nhé|ơi)(?:\s*,)?\s+(nhé|nha|nghe|hen|nhen|với|ừ)(?![\wÀ-ỹ])", re.I)
+OPENER_SHARE = 0.15  # real train requests open with a filler/call 14.4 % of the time, make_synth's 67 %
+TEMPLATE_CAP = 25    # rows per call sequence (13 sequences sat at 45, the recipe's synth already holds that many)
+
+
+def tidy(r: dict, rng: random.Random) -> dict:
+    """13 Nov Opus review of T6: strip most filler openers (keep share ~ train's), unstack particles ("nhé nha",
+    "ơi, ừ"), write prices in assistant replies as real replies do (200.000 đồng, not 200000 đồng). Text edits only;
+    calls and results stay as the simulator made them."""
+    def fix(t):
+        # train speakers say "Sài Gòn" (33 readings, never "TP.HCM"); the argument stays "TP.HCM", as in train's
+        # lottery.get_results(province="TP.HCM") for "đài Sài Gòn"
+        t = re.sub(r"TP\.\s?HCM|TP HCM", "Sài Gòn", t)
+        if OPENER.match(t) and rng.random() > OPENER_SHARE / 0.67:
+            t = OPENER.sub("", t, count=1)
+            t = t[:1].upper() + t[1:]
+        return STACK.sub(lambda m: m.group(1), t)
+    r["audio_text"] = fix(r["audio_text"])
+    for h in r["history"]:
+        if h["role"] == "user":
+            h["audio_text"] = fix(h["audio_text"])
+        elif isinstance(h.get("text"), str):
+            h["text"] = re.sub(r"(?<![\d.])(\d{4,})(?= đồng)", lambda m: f"{int(m.group(1)):,}".replace(",", "."), h["text"])
+    return r
+
+
+def ask_problem(r: dict) -> str:
+    """Asks train never makes: two or more parameters at once, or a quantity (train defaults it to 1). The bus-ticket
+    ask names the origin, which the user's city already gives: it asks the date only (an ask's result does not depend
+    on its params, so the simulator's answer stays valid)."""
+    for c in r["label"]["tool_calls"]:
+        if c["name"] != "sys.ask_missing_info":
+            continue
+        ps = c["arguments"].get("params") or []
+        if c["arguments"].get("tool_name") == "train_bus_tickets.search" and ps == ["date", "origin"]:
+            c["arguments"]["params"] = ["date"]
+            ps = ["date"]
+        if "quantity" in ps:
+            return "quantity ask"
+        if len(ps) > 1:
+            return "multi-param ask"
+    return ""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--per-scenario", type=int, default=45)
@@ -85,6 +131,20 @@ def main() -> None:
     clash = [r for r in kept if any(address_clash(t) for t in common.prompts.gold_transcripts(r).values())]
     kept = [r for r in kept if r not in clash]
     print(json.dumps({"address_clash_dropped": len(clash), "kept": len(kept)}))
+    asks = collections.Counter(ask_problem(r) for r in kept)
+    kept = [r for r in kept if not ask_problem(r)]
+    kept = [tidy(r, random.Random(f"tidy:{args.seed}:{r['id']}")) for r in kept]
+    by_seq = collections.defaultdict(list)
+    for r in kept:
+        by_seq[tuple(c["name"] for c in r["label"]["tool_calls"])].append(r)
+    capped = []
+    for seq, rs in by_seq.items():
+        random.Random(f"cap:{args.seed}:{seq}").shuffle(rs)
+        capped += rs[:TEMPLATE_CAP]
+    kept = sorted(capped, key=lambda r: r["id"])
+    opener = sum(bool(OPENER.match(r["audio_text"])) for r in kept) / max(len(kept), 1)
+    print(json.dumps({"ask_drops": {k: v for k, v in asks.items() if k}, "after_cap": len(kept),
+                      "opener_share": round(opener, 3)}))
     for name, rows in common.pools(d):
         noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, as T2b/T7/T9
         forms = common.spelling_forms(rows, d["avg5"])

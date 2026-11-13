@@ -477,12 +477,38 @@ def off_convention(calls: list, n: Counter, keys: dict) -> list:
             for k in (c.get("arguments") or {}) if keys[c["name"]][k] / n[c["name"]] < OFF_SHARE]
 
 
+def key_sets(rows: list) -> set:
+    """(tool, key set) pairs that train's gold calls or history calls use."""
+    out = set()
+    for r in rows:
+        calls = list(r["label"]["tool_calls"]) + [c for h in r["history"] for c in h.get("tool_calls") or []]
+        out |= {(c["name"], frozenset(c.get("arguments") or {})) for c in calls}
+    gold = {c["name"] for r in rows for c in r["label"]["tool_calls"]}
+    return {x for x in out if x[0] in gold}  # contacts.get: history only (4), never a gold answer
+
+
+def shape_problem(calls: list, seen: set) -> str:
+    """Second Opus review (13 Nov): a (tool, key set) train never shows (contacts.get, list_transactions with limit),
+    a route to bare "nhà"/"công ty" (train gives the address from the profile), note content opening with punctuation."""
+    for c in calls:
+        a = c.get("arguments") or {}
+        if (c["name"], frozenset(a)) not in seen:
+            return "key set train never uses"
+        if c["name"] == "maps.get_route" and any(str(v).strip().lower() in ("nhà", "công ty", "nhà riêng") for v in a.values()):
+            return "bare home/work place"
+        if c["name"].startswith("notes.") and isinstance(a.get("content"), str) and re.match(r"^\W", a["content"]):
+            return "note content opens with punctuation"
+    return ""
+
+
 def select(kept: list, rows: list) -> tuple:
     """The kept requests that follow train's conventions, with repeated made-up values and over-used tools capped."""
     n, keys = conventions(rows)
+    seen = key_sets(rows)
     row_share = Counter(t for r in rows for t in {c["name"] for c in r["label"]["tool_calls"]})
     why, out, phones, tools = Counter(), [], Counter(), Counter()
     ok = [k for k in kept if not off_convention(k["calls"], n, keys) or why.update(["convention"])]
+    ok = [k for k in ok if not shape_problem(k["calls"], seen) or why.update([shape_problem(k["calls"], seen)])]
     rng = random.Random(9)
     rng.shuffle(ok)  # caps keep a random subset, not the first batches
     for k in ok:

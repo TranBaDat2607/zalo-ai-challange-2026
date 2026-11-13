@@ -18,7 +18,8 @@ import common
 
 GROUPS = [{"sms", "chat_ott", "email"}, {"banking", "ewallet", "bill_payment"}, {"ride_hailing", "bike_rental"},
           {"reminders", "tasks", "alarm"}, {"smart_home", "home_automation", "appliances"}, {"music", "podcast_radio"},
-          {"phone", "video_meeting"}, {"gold_price", "exchange_rate"}, {"news"}, {"food_delivery", "shopping_list"}]
+          {"phone", "video_meeting"}, {"gold_price", "exchange_rate"}, {"news"}, {"food_delivery", "shopping_list"},
+          {"notes", "tasks"}]
 
 
 def group_of(app: str) -> set:
@@ -26,7 +27,20 @@ def group_of(app: str) -> set:
 
 
 def history_apps(row: dict) -> set:
-    return {c["name"].split(".")[0] for t in row["history"] if t["role"] == "assistant" for c in (t.get("tool_calls") or [])}
+    """Apps the history's calls use, the app an ask in the history was for included (13 Nov review)."""
+    out = set()
+    for t in row["history"]:
+        for c in (t.get("tool_calls") or []) if t["role"] == "assistant" else []:
+            out.add(c["name"].split(".")[0])
+            if c["name"] == "sys.ask_missing_info":
+                out.add(str((c.get("arguments") or {}).get("tool_name", "")).split(".")[0])
+    return out
+
+
+def offered(row: dict) -> bool:
+    """The last assistant turn asks the user something without a call: it was offering the action."""
+    last = next((t for t in reversed(row["history"]) if t["role"] == "assistant"), None)
+    return bool(last) and not last.get("tool_calls") and "?" in (last.get("text") or "")
 
 
 def build(rows: list, avg5: dict) -> tuple:
@@ -35,6 +49,10 @@ def build(rows: list, avg5: dict) -> tuple:
         calls = r["label"]["tool_calls"]
         used = {c["name"].split(".")[0] for c in calls} - {"contacts"}
         if len(used) != 1 or "sys" in used:
+            continue
+        if any(c["name"].startswith("contacts.") and c["name"] != "contacts.search" for c in calls):
+            continue  # a contacts write is still doable (13 Nov review: train_0474, 0541, 0699, 0746)
+        if offered(r):
             continue
         if re.search(r"(?<![\wÀ-ỹ])nếu(?![\wÀ-ỹ])", r["audio_text"].lower()):
             continue  # a condition another installed app might still act on

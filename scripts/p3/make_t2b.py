@@ -19,23 +19,29 @@ import common
 SINGLES = ["avg5", "medium", "medium10", "b", "s2027", "s2028"]
 
 
-def build(rows: list, noise, readings: dict, avg5: dict, per: int, seed: int) -> tuple:
+def build(rows: list, noise, readings: dict, avg5: dict, per: int, seed: int, catalog: dict = None) -> tuple:
     out, failed = [], 0
     for r in rows:
         clips = common.prompts.gold_transcripts(r)
         keep = common.protected(r)
         known = {readings[n].get(r["audio"]) for n in SINGLES} | {r["audio_text"]}
         got = 0
-        for attempt in range(per * 6):
-            if got == per:
-                break
+        # 13 Nov Opus review: one simulation per variant, no retries (retrying forced errors onto the verbs of short,
+        # easy requests); when the averaged reading has no meaningful error, the noise goes onto that reading, so the
+        # text keeps the speech model's own punctuation, digits and spacing instead of the gold text's
+        ref = r["audio_text"]
+        clean = not [p for p in common._confusions(ref, avg5[r["audio"]])[1] if not common.trivial_pair(*p)]
+        base = avg5[r["audio"]] if clean else clips[r["audio"]]
+        for attempt in range(per):
             rng = random.Random(f"{seed}:{r['id']}:{attempt}")
             # the history as the speech model heard it (avg5, what the test shows); the latest request simulated
             texts = {a: avg5[a] for a in clips if a != r["audio"]}
-            texts[r["audio"]] = noise.apply(clips[r["audio"]], rng, keep)
+            texts[r["audio"]] = noise.apply(base, rng, keep)
             if texts[r["audio"]] in known:  # unchanged or a real reading: no new hearing, try again
                 continue
             known.add(texts[r["audio"]])
+            if common.value_lost(r, texts, catalog):
+                continue
             out.append(common.conv("T2b", r, texts))
             got += 1
         failed += got < per
@@ -51,7 +57,7 @@ def main() -> None:
     readings = {n: json.loads((common.READINGS / f"{n}_train.json").read_text(encoding="utf-8")) for n in SINGLES}
     for name, rows in common.pools(d):
         noise = common.real_noise_from(rows, d["avg5"])
-        out, failed = build(rows, noise, readings, d["avg5"], args.per_sample, args.seed)
+        out, failed = build(rows, noise, readings, d["avg5"], args.per_sample, args.seed, d["catalog"])
         common.write(f"t2b_{name}", out)
         print(json.dumps({"pool": name, "k_dist": [round(p, 3) for p in noise.k_dist],
                           "samples_short_of_variants": failed}))

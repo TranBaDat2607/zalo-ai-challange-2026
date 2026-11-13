@@ -43,12 +43,28 @@ CLOCK = rf"(?:\d{{1,2}}(?:[:h]\d{{2}})?|{NUMW}(?:\s+{NUMW})?)\s*(?:giờ|g|h)(?:
 LEAD = r"(?:(?:vào |đúng |khoảng |tầm |lúc |vào lúc )+)?"
 TIME = re.compile(rf"(?<![\wÀ-ỹ]){LEAD}(?:{CLOCK}(?:\s+{DAYPART})?(?:\s+{DAY})?|{DAYPART}(?:\s+{DAY})?|{DAY}(?:\s+{DAYPART})?)"
                   rf"(?![\wÀ-ỹ])", re.I)
-LEFT = re.compile(r"\d|(?<![\wÀ-ỹ])(?:giờ|phút|tiếng|sáng|trưa|chiều|tối|đêm|khuya|hôm|tuần|tháng|thứ|chủ nhật|ngày|"
-                  r"mai|mốt|lát|nữa|trước|sau|khi|lúc|sớm|muộn|trễ|ni|nớ|nay|tới|xong|hết|đến)(?![\wÀ-ỹ])")
+LEFT = re.compile(rf"\d|(?<![\wÀ-ỹ])(?:giờ|phút|tiếng|sáng|trưa|chiều|tối|đêm|khuya|hôm|tuần|tháng|thứ|chủ nhật|ngày|"
+                  rf"mai|mốt|lát|nữa|trước|sau|khi|lúc|sớm|muộn|trễ|ni|nớ|nay|này|tới|xong|hết|đến|rưỡi|kém|{NUMW})(?![\wÀ-ỹ])")
 TITLES = {"anh", "chị", "cô", "chú", "bác", "sếp", "mẹ", "bố", "ba", "má", "ông", "bà", "em", "bạn", "dì", "cậu", "thầy",
           "mợ", "thím", "con", "cháu", "vợ", "chồng"}
 CONTACT_TOOLS = {"sms.send", "ewallet.transfer", "phone.call"}
 AMOUNT_WORDS = ["chút tiền", "ít tiền", "một ít tiền"]
+# 13 Nov Opus review: the twin's relation comes from the found contact's own class (a colleague for a colleague, a
+# customer for a customer; a family member gets a friend), never an impossible one ("thằng Tí" = vợ); requests that
+# put a title or role word before the name are skipped (train acts directly when a qualifier settles who is meant)
+REL_CLASS = [("friend", r"^bạn|hàng xóm"), ("school", r"chủ nhiệm|cô giáo|giảng viên|giáo sư|huấn luyện"),
+             ("service", r"bác sĩ|thợ|phòng khám|tài xế"),
+             ("business", r"^khách|đối tác|nhà cung cấp|^mối|thương lái|thu mua|chủ nhà|chủ xe"),
+             ("work", r"đồng nghiệp|sếp|trưởng nhóm|kế toán|hành chính|kinh doanh|pháp chế|phòng|nhóm|bộ phận|quản lý|"
+                      r"mentor|điều phối|phụ trách")]
+ORG = re.compile(r"(?i)\b(foods?|hotel|interiors?|residence|company|co|ltd|shop|store|group|corp|studio|spa|clinic|"
+                 r"mart|logistics|farm|trading|service[s]?)\b")
+TITLED = r"(?:thầy|ông|bà|cô|chú|bác|anh|chị|thằng|con|bé|út|sếp|em|dì|cậu|mợ|o|mệ|mạ|bố|mẹ|ba|má)"
+PER_TOOL = {"phone.call": 3, "sms.send": 1, "ewallet.transfer": 1}  # train's asks: phone 43 / sms 27 / ewallet 2
+
+
+def rel_class(rel: str) -> str:
+    return next((name for name, pat in REL_CLASS if re.search(pat, rel.lower())), "family")
 
 
 def tidy(text: str) -> str:
@@ -72,6 +88,10 @@ def amount_variants(row: dict, rng: random.Random) -> list:
     calls = row["label"]["tool_calls"]
     if not calls or calls[-1]["name"] != "ewallet.transfer" or "amount" not in calls[-1]["arguments"]:
         return []
+    last = next((t for t in reversed(row["history"]) if t["role"] == "assistant"), None)
+    if last and ("bao nhiêu" in (last.get("text") or "").lower() or any(
+            c["name"] == "sys.ask_missing_info" for c in last.get("tool_calls") or [])):
+        return []  # the user just answered "bao nhiêu?": removing the answer makes a re-ask loop train never has
     found = list(MONEY.finditer(row["audio_text"]))
     if len(found) != 1:
         return []
@@ -98,8 +118,14 @@ def time_variants(row: dict, rng: random.Random) -> list:
     if not calls or calls[-1]["name"] != "reminders.create" or "time" not in calls[-1]["arguments"]:
         return []
     text = row["audio_text"]
-    if not TIME.search(text):
+    spans = list(TIME.finditer(text))
+    if len(spans) != 1:
+        return []  # several time phrases: cutting all may remove another call's time (13 Nov review, train_1703)
+    if any(isinstance(v, str) and re.match(r"\d{4}-\d\d-\d\dT", v) for c in calls[:-1] for v in (c.get("arguments") or {}).values()):
         return []
+    hist = " ".join(t.get("audio_text") or t.get("text") or "" for t in row["history"]).lower()
+    if spans[0].group(0).strip().lower() in hist:
+        return []  # the history still says when
     cut = tidy(TIME.sub("", text))
     if LEFT.search(cut.lower()) or len(cut.split()) < 3:
         return []  # a time word is left (or nothing is): the request may still say when
@@ -119,9 +145,16 @@ def contact_variants(row: dict, rng: random.Random, relations: list, per: int) -
     low = row["audio_text"].lower()
     if person.get("relation", "").lower() in low:
         return []
+    first = re.escape(person["name"].split()[0].lower())
+    if ORG.search(person["name"]) or re.search(rf"(?<![\wÀ-ỹ]){TITLED}\s+{first}", low):
+        return []
+    cls = rel_class(person.get("relation", ""))
+    pool = [r for r in relations if r != person.get("relation") and r.lower() not in low
+            and rel_class(r) == ("friend" if cls == "family" else cls)]
+    per = min(per, PER_TOOL.get(calls[-1]["name"], 1), len(pool))
     used = {c.get("id") for r in results for c in (r.get("contacts") or [])}
     out = []
-    for rel in rng.sample([r for r in relations if r != person.get("relation") and r.lower() not in low], per):
+    for rel in rng.sample(pool, per):
         twin = {"id": next(f"c_{n:02d}" for n in rng.sample(range(11, 99), 88) if f"c_{n:02d}" not in used),
                 "name": person["name"], "relation": rel, "phone": "09" + "".join(rng.choice("0123456789") for _ in range(9))}
         both = [person, twin] if rng.random() < 0.5 else [twin, person]
@@ -145,7 +178,7 @@ def build(rows: list, noise, avg5: dict, per: int, seed: int) -> tuple:
                 continue
             sources[kind] += 1
             keep = common.protected(r)
-            for v in range(per):
+            for v in range(min(per, len(made)) if kind != "amount" else per):
                 item = made[v % len(made)]
                 texts = {a: avg5[a] for a in common.prompts.gold_transcripts(item) if a != item["audio"]}
                 if kind == "contact" and v == 0:
