@@ -5,8 +5,8 @@
 make_synth.py writes requests and app data from the public tool catalog only (no public sample, no *_environment/)
 and runs the calls through the organisers' simulator, so every result is real (gate G1). A new seed gives new entities,
 numbers, days and phrasings of the same 47 scenarios. Conversations whose request text is already in the bundled
-synth_samples.jsonl (trained by the recipe) or earlier in this file are dropped. Every clip is heard through T2b's
-hearing noise, after its numbers are written as the speech model writes them (asr_numbers: digits before
+synth_samples.jsonl (trained by the recipe) or earlier in this file are dropped. Every clip is heard through RealNoise
+(simulated readings, as T2b), after its numbers are written as the speech model writes them (asr_numbers: digits before
 "triệu", "phút", "độ" about as often as avg5 writes them, counts such as "hai vé" in words). None of these apps is held out, so the fold-0 file differs only in its noise table (learned without
 the validation clips).
 """
@@ -45,6 +45,19 @@ def asr_numbers(text: str, rng: random.Random) -> str:
     return SPAN.sub(one, text)
 
 
+KIN = r"(?:em|anh|chị|cô|chú|bác|con|cháu)"
+
+
+def address_clash(text: str) -> bool:
+    """The template's speaker calls the assistant by the word it uses for itself ("tìm hộ em ... nhé em", "Em ơi, tìm
+    hộ em ..."): no real request does that (13 Nov T6 review: ~30 rows)."""
+    t = text.lower()
+    selves = set(re.findall(rf"(?<![\wÀ-ỹ])(?:giùm|giúp|hộ|dùm)\s+({KIN})(?![\wÀ-ỹ])", t))
+    called = set(re.findall(rf"^(?:\W*(?:ờ|à|này|ơi)\W+)?({KIN})\s+ơi", t))
+    called |= set(re.findall(rf"(?:nhé|nha|hen|nghe|nhen|đi|với)\s+({KIN})\W*$", t))
+    return bool(selves & called)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--per-scenario", type=int, default=45)
@@ -69,13 +82,18 @@ def main() -> None:
         kept.append(r)
     print(json.dumps({"made": len(raw), "kept": len(kept), "dropped_repeats": len(raw) - len(kept)}))
     d = common.load()
+    clash = [r for r in kept if any(address_clash(t) for t in common.prompts.gold_transcripts(r).values())]
+    kept = [r for r in kept if r not in clash]
+    print(json.dumps({"address_clash_dropped": len(clash), "kept": len(kept)}))
     for name, rows in common.pools(d):
-        noise = common.noise_from(rows, d["avg5"])
+        noise = common.real_noise_from(rows, d["avg5"])  # simulated readings, as T2b/T7/T9
+        forms = common.spelling_forms(rows, d["avg5"])
         out = []
         for r in kept:
             keep = common.protected(r)
             rng = random.Random(f"{args.seed}:{r['id']}")
-            out.append(common.conv("T6", r, {a: common.noisy(asr_numbers(t, rng), noise, rng, keep) for a, t in common.prompts.gold_transcripts(r).items()}))
+            out.append(common.conv("T6", r, {a: noise.apply(asr_numbers(common.match_spelling(t, [], r["label"]["tool_calls"], forms), rng), rng, keep)
+                                             for a, t in common.prompts.gold_transcripts(r).items()}))
         common.write(f"t6_{name}", out)
 
 
