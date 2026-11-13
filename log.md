@@ -4291,7 +4291,7 @@ fold 0: t2a cf8eee49126395f1, t2b 1731dccae959b135, t3 3233e293263cc5d0, t4 3512
 t6 ad7ffe14091d24df, t7 00e35f78e8379a40, t8 d0380c2aa8ffda04, t9 de70bf14478a25ec.
 Decision: KEEP (data v3 frozen for the pilot and the weekend run).
 
-## 13 Nov ~22:00 — Plan 3 data v4: third and fourth Opus passes, final verdict READY TO TRAIN (replaces v3 above)
+## 13 Nov ~20:00 — Plan 3 data v4: third and fourth Opus passes, final verdict READY TO TRAIN (replaces v3 above)
 
 Third Opus pass (fresh seed-13 sample + a code audit of the full mix against train) asked for five fixes, all made:
 T8 time swaps saying "không giờ" for a 12:00 label dropped (2); T8 targets capitalised; T9 (tool, key set) must be in
@@ -4317,3 +4317,16 @@ t5 de4e6e93a3a10b11, t6 12f91d9bf38c37a7, t7 0dc6170de2466c82, t8 e16eebd4d28697
 fold 0: t2a 812d2b04aac1664f, t2b c7fea4d13cbbdc94, t3 07b958392b6baaab, t4 3512cdb358a8e2b5, t5 59d8d1eab3db256b,
 t6 0cb05bcabd3000bb, t7 f2aa9bf8f935a99b, t8 40788e4a10137e84, t9 8296dda61da5e8d9.
 Decision: KEEP, data v4 frozen. Whether the new data raises the score is the fold-0 pilot's question (plan3_final §3).
+
+## 13 Nov 20:30 — Plan 3 pilot prepared (fold 0), waiting for the user's go
+
+Slices (`scripts/p3/make_pilot.py`, from data v4 fold-0 files, Qwen tokens counted as train.py encodes them):
+A 1,107 rows / 2.00 M tokens / 346 stream steps (every type at its token share: t2a 346, t2b 73, t3 83, t4 8, t5 29,
+t6 230, t7 124, t8 107, t9 107); A' (`A2`) 1,121 rows / 2.01 M / 351 steps, no T7. Plans: `scripts/plans/p3_pilot_A.json`
+(acc8), `p3_pilot_A2.json` (acc9), `p3_pilot_B.json` (acc7: replay only, `--max-steps 346`, same lr 1e-4): GPU0 from 0012
+m1 (seed 2026), GPU1 from 0012 m2 (seed 2027), holdout splits, then the m1+m2 soup scored on the 386 validation samples
+with 0012's settings (avg5_train, budget 60 s, --denoise), sharded on both GPUs. Every flag checked against train.py /
+infer.py. Rules: plan3_final.md section 3 (unchanged).
+Not pushed: the 0012 m1/m2 adapters are not on this machine (outputs/notes-aux holds only metrics), so the pilot needs
+the download from main and the upload of adapters + slices + readings + code to acc7-acc9 (~1.6 GB, plan3_final 7.2),
+which waits for the user's go. Week quota on acc7-acc9 resets 14 Nov 07:00 GMT+7.
