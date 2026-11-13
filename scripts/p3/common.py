@@ -224,3 +224,41 @@ def match_case(variant: str, sources: list, calls: list) -> str:
                 if any(low in s and v not in s for s in sources):
                     variant = re.sub(rf"(?<=[^\s.!?…])(\s+){re.escape(v)}", lambda m: m.group(1) + low, variant)
     return variant
+
+
+def _spelling_key(w: str) -> tuple:
+    n = unicodedata.normalize("NFD", w.lower())
+    return "".join(c for c in n if c not in _TONES), tuple(c for c in n if c in _TONES)
+
+
+def spelling_forms(rows: list, avg5: dict) -> dict:
+    """{word: the data's spelling} for words Gemini writes with the tone mark on another vowel (hòa / hoà): where the
+    gold requests and the averaged readings use one placement >= 90 % of the time and the other <= 10 %."""
+    from collections import Counter, defaultdict
+    f = defaultdict(Counter)
+    for t in [r["audio_text"] for r in rows] + list(avg5.values()):
+        for w in _WORD.findall(unicodedata.normalize("NFC", t).lower()):
+            f[_spelling_key(w)][w] += 1
+    out = {}
+    for c in f.values():
+        if len(c) < 2:
+            continue
+        dom, n = c.most_common(1)[0]
+        tot = sum(c.values())
+        if n >= 0.9 * tot:
+            out |= {w: dom for w in c if w != dom}
+    return out
+
+
+def match_spelling(variant: str, sources: list, calls: list, forms: dict) -> str:
+    """Gemini's tone-mark placement (điều hòa, hóa đơn, xóa) back to the data's (hoà, hoá, xoá), the form the speech
+    model writes; a spelling the request itself or a call argument uses is kept."""
+    keep = " ".join(sources + [json.dumps(calls, ensure_ascii=False)]).lower()
+
+    def fix(m):
+        w = m.group()
+        dom = forms.get(w.lower())
+        if not dom or re.search(rf"(?<![\wÀ-ỹ]){re.escape(w.lower())}(?![\wÀ-ỹ])", keep):
+            return w
+        return dom.capitalize() if w[0].isupper() else dom
+    return _WORD.sub(fix, unicodedata.normalize("NFC", variant))

@@ -81,7 +81,7 @@ def usable(r: dict, para: dict, drop: set) -> list:
 
 
 def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = frozenset()) -> list:
-    out = []
+    out, forms = [], common.spelling_forms(rows, avg5)
     for r in rows:
         variants = usable(r, para, drop)
         if not variants:
@@ -91,6 +91,7 @@ def build(rows: list, noise, avg5: dict, para: dict, seed: int, drop: set = froz
             item = copy.deepcopy(r)
             # a label value copied with its capital ("nhắc Đem máy sấy") goes back to the request's own casing
             text = common.match_case(text, [r["audio_text"]], r["label"]["tool_calls"])
+            text = common.match_spelling(text, [r["audio_text"]], r["label"]["tool_calls"], forms)  # hòa -> hoà
             item["audio_text"] = text  # the restatement target
             rng = random.Random(f"{seed}:{r['id']}:{style}")
             texts = {a: avg5[a] for a in common.prompts.gold_transcripts(r) if a != item["audio"]}
