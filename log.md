@@ -4418,3 +4418,26 @@ argument (4 rows, confirmed by code: 4 in the whole file; train always passes th
 this build: dropping "giùm mình" then redrawing the closing "với" left a bare verb ("…, tra cứu.", 1 WRONG + 2 STYLE).
 STYLE left: profile pronoun mismatch (Bác Tư says "bác", train 3/188), two-word tool echoes ("điểm danh thói quen",
 "kết thúc đỗ xe"), "120000" / "29/3" written as digits, "liền" in Hà Nội. **T10 trial 2: NOT OK yet**; all fixes code-side.
+
+### 14 Nov ~06:10 — T10 trial 3 (user's go: "sửa rồi chạy mẻ thử thứ ba")
+
+Fixes after the trial-2 review, code-side: literal "nhà"/"chỗ làm" place arguments mapped to the profile address before
+the simulator replay (gen and judge alike; place keys + near/from/to); the helper drop skipped when the helper sits in
+the last 3 words and " với" no longer redrawn (the bare-verb bug); pronouns: Gemini is told the profile's usual forms
+(>= 10 % of its train requests) and a request with a form the profile uses in < 3 % of train requests is dropped;
+bookkeeping words from the descriptions that no train request says (ghi nhận, kết thúc, điểm danh, tra cứu, tạo yêu
+cầu, trạng thái, phiên đỗ, chuỗi ngày, đang nắm, tích thói quen) dropped; non-phone 4+ digit numbers and d/d dates
+dropped; "liền", "lẹ" checked by city rate (< 5 %); apps with 1-2 tools always get a companion app and every other
+request is a two-app task (rule 3's structural cap). New states (prepare seed 103). Rules unchanged; trial 2 moved to
+`outputs/p3/t10_trial2/`.
+Result trial 3 (14 Nov ~06:50): 122 / 176 kept (69 %), 113 after build, 113 after the gate. Rules: 1 PASS (69 %);
+2 PASS (every app >= 8); 3 FAIL (distinct tool sequences 42.5 %, worse than trial 2: Gemini rarely follows the two-app
+target, 40 / 113 requests have one call; near-duplicates 0); 4 PASS (in_vocab 0.977, digits gap 0.064); 5 FAIL (Opus,
+40 rows: 4 WRONG, 16 STYLE, 20 OK; trials 1-2: 6 and 5 WRONG). Trial-2 problems gone in the sample (no literal "nhà",
+no bare verb, no "tra cứu", no own name/address, every ticker said or read). WRONG: `reminders.create` with
+`repeat: "once"` nobody asked for (2; code count: 4 of 6 T10 reminders vs 0 of 115 in train: T10 never runs T9's
+off-convention filter on shared tools), a place value taken from app data the user did not say (1), SMS content that
+invents and drops parts of what the user asked (1). STYLE: "em" about oneself for profiles that never say it (the
+pronoun table also counts "em" addressing the assistant), city words outside REGIONAL ("tớ" Đà Nẵng, "nhé/nha" Huế),
+app-description echoes ("theo dõi thói quen", "cập nhật lại số lượng"), two closings or a helper said twice.
+**T10 trial 3: NOT OK yet.**

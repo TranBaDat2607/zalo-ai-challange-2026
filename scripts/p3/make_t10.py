@@ -103,15 +103,21 @@ RULES = """Yêu cầu riêng cho lượt này:
 - Mỗi yêu cầu một kiểu nói và một việc khác nhau; không lặp cùng một khuôn câu.
 - Không chép lại chữ trong mô tả công cụ hay tên ứng dụng (người thật không nói "ghi nhận đã dùng", "phiên đỗ xe").
 - Gọi món, sản phẩm, sự kiện bằng tên ngắn như người ta nói.
-- Người dùng không tự nói tên mình hay địa chỉ của mình: nói "nhà", "chỗ làm", "công ty".
+- Người dùng không tự nói tên mình hay địa chỉ của mình: nói "nhà", "chỗ làm", "công ty"; trong lời gọi thì điền
+  địa chỉ đầy đủ trong hồ sơ (như ví dụ thật), không điền chữ "nhà".
+- Số tiền, ngày tháng nói bằng chữ như người thật nói (không viết "120000", "29/3").
 - Mã cổ phiếu: chỉ dùng mã khi người dùng nói mã đó (vd "mã MLG"), hoặc lấy mã từ kết quả của stocks.get_portfolio
   trước đó; không đoán mã từ tên công ty."""
 
 
-def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list) -> str:
+def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list, usual: list = ()) -> str:
     prof = ctx["user_profile"]
     lines = [f"Thời điểm hiện tại: {ctx['current_time']} (Asia/Ho_Chi_Minh). Người dùng: {prof['name']}, {prof['city']}; "
-             f"nhà: {prof['home_address']}; nơi làm: {prof['work_address']}.", "", "Công cụ (* = bắt buộc):"]
+             f"nhà: {prof['home_address']}; nơi làm: {prof['work_address']}."]
+    if usual:  # trial 2: Bác Tư said "bác" (train 0.5 %); real speakers keep their own forms
+        lines.append("Người này thường xưng hô bằng: " + ", ".join(f'"{w}"' for w in usual)
+                     + " (dùng các từ này, không dùng cách xưng khác).")
+    lines += ["", "Công cụ (* = bắt buộc):"]
     for a in states:
         lines += [t9.spec_line(catalog[t]) for t in sorted(catalog) if t.startswith(a + ".")]
     lines += ["", "Dữ liệu trong máy:"]
@@ -120,8 +126,13 @@ def page(ctx: dict, states: dict, catalog: dict, exs: list, targets: list) -> st
     for e in exs:
         calls = [{"name": c["name"], "arguments": c.get("arguments") or {}} for c in e["label"]["tool_calls"]]
         lines.append(f"- Câu nói: {e['audio_text']}\n  Lời gọi: {json.dumps(calls, ensure_ascii=False)}")
-    tl = "\n".join(f"- Yêu cầu {k + 1} phải dùng {t} (thêm các lời gọi đọc cần trước nó, hoặc một việc ở ứng dụng khác nếu "
-                   f"tự nhiên)" for k, t in enumerate(targets))
+    def line(k, t):
+        tool, _, other = t.partition("|")
+        if other:
+            return f"- Yêu cầu {k + 1} phải dùng {tool} và thêm một việc ở ứng dụng {other} (hai việc trong một câu nói)"
+        return (f"- Yêu cầu {k + 1} phải dùng {tool} (thêm các lời gọi đọc cần trước nó, hoặc một việc ở ứng dụng khác nếu "
+                f"tự nhiên)")
+    tl = "\n".join(line(k, t) for k, t in enumerate(targets))
     lines += ["", RULES.format(targets=tl)]
     return "\n".join(lines)
 
@@ -131,6 +142,7 @@ def prepare(args) -> None:
     catalog = catalogs()
     rng = random.Random(args.seed)
     pool = examples(d["rows"], d["hold"], catalog, rng)
+    rates, _ = profile_tables(d["rows"])
     BATCHES.mkdir(parents=True, exist_ok=True)
     for f in BATCHES.glob("b*.json"):
         f.unlink()
@@ -140,7 +152,8 @@ def prepare(args) -> None:
         c = ms.Ctx(random.Random(f"{args.seed}:{n}"))
         app = apps[n % len(apps)]
         states = {app: make_state(app, c)}
-        comp = c.rng.choice(COMPANIONS)
+        small = sum(t.startswith(app + ".") for t in catalog) <= 2
+        comp = c.rng.choice([x for x in COMPANIONS if x] if small else COMPANIONS)  # trial 2: 1-2 tool apps repeat
         if comp:
             states.update(companion_state(comp, c))
         extra = [a for a in ms.DISTRACTORS if a not in states and any(t.startswith(a + ".") for t in catalog)]
@@ -152,13 +165,16 @@ def prepare(args) -> None:
         exs = rng.sample(pool, 3)
         own = sorted(t for t in catalog if t.startswith(app + "."))
         targets = []
-        for _ in range(args.per):
-            targets.append(own[turn[app] % len(own)])
+        for k in range(args.per):
+            tgt = own[turn[app] % len(own)]
+            targets.append(f"{tgt}|{comp}" if small and k % 2 == 1 else tgt)  # every other request: a two-app task
             turn[app] += 1
         (BATCHES / f"b{n:04d}.json").write_text(json.dumps(
             {"id": f"t10b{n:04d}", "file": f"b{n:04d}.json", "app": app, "apps": list(states), "context": ctx, "examples": [e["id"] for e in exs],
              "targets": targets,
-             "page": page(ctx, states, catalog, exs, targets), "per": args.per}, ensure_ascii=False, indent=1), encoding="utf-8")
+             "page": page(ctx, states, catalog, exs, targets,
+                                                    [w for w, v in sorted(rates.get(c.name, {}).items(), key=lambda x: -x[1])
+                                                     if v >= 0.10]), "per": args.per}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"batches": args.batches, "requests": args.batches * args.per, "apps": apps}))
 
 
@@ -189,13 +205,63 @@ def train_phrases(rows: list) -> set:
     return {g for g, k in n.items() if k >= 2}
 
 
+HOME_WORDS = re.compile(r"^(?:về |tới |đến )?(nhà|nhà tôi|nhà mình|nhà em|nhà anh|nhà chị|chỗ làm|công ty|cơ quan|văn phòng|"
+                        r"chỗ tôi làm|nơi làm)$", re.I)
+PLACE_KEYS = set(common.PLACE_KEYS) | {"near", "from", "to"}
+
+
+def map_home(calls: list, prof: dict) -> list:
+    """Trial 2 review: Gemini passed "nhà" / "chỗ làm" literally; train always passes the profile's full address."""
+    out = copy.deepcopy(calls or [])
+    for c in out:
+        a = c.get("arguments") or {}
+        for k, v in list(a.items()):
+            m = HOME_WORDS.match(v.strip()) if k in PLACE_KEYS and isinstance(v, str) else None
+            if m:
+                a[k] = prof["home_address"] if m.group(1).lower().startswith("nhà") else prof["work_address"]
+    return out
+
+
 SELF_PLACE = re.compile(r"(?<![\wÀ-ỹ])(nhà|chỗ làm|công ty|cơ quan|văn phòng|chỗ tôi làm|nơi làm)(?![\wÀ-ỹ])", re.I)
 
 
-def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set) -> str:
-    """Trial review fixes 1, 3, 5 (14 Nov)."""
+PRONOUNS = ("tôi", "tui", "mình", "tớ", "em", "anh", "chị", "bác", "cô", "chú", "con", "cháu")
+# Trial 2 review: description verbs real users never say (each checked to have 0 train requests at run time)
+BOOKKEEPING = ("ghi nhận", "kết thúc", "điểm danh", "tra cứu", "tạo yêu cầu", "trạng thái", "phiên đỗ", "chuỗi ngày",
+               "đang nắm", "tích thói quen", "báo giá")
+
+
+def pronoun_words(text: str) -> set:
+    """Pronouns said in a request, not as a title before a name ("anh Minh", "chị Lan")."""
+    toks = re.findall(r"[^\W_]+", text)
+    return {t.lower() for i, t in enumerate(toks) if t.lower() in PRONOUNS
+            and not (i + 1 < len(toks) and toks[i + 1][:1].isupper())}
+
+
+def profile_tables(rows: list) -> tuple:
+    by, n = {}, Counter()
+    for r in rows:
+        name = (r["context"].get("user_profile") or {}).get("name", "")
+        n[name] += 1
+        by.setdefault(name, Counter()).update(pronoun_words(r["audio_text"]))
+    rates = {p: {w: c[w] / n[p] for w in PRONOUNS} for p, c in by.items() if n[p] >= 30}
+    said = Counter()
+    for r in rows:
+        low = r["audio_text"].lower()
+        said.update(b for b in BOOKKEEPING if b in low)
+    return rates, [b for b in BOOKKEEPING if not said[b]]
+
+
+def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: tuple = ({}, [])) -> str:
+    """Trial review fixes (14 Nov): 1, 3, 5 of trial 1; pronouns and bookkeeping words of trial 2."""
     req, calls, results = item["request"], item["calls"], item.get("results") or []
     low = req.lower()
+    rates, banned = tables
+    name = batch["context"]["user_profile"]["name"]
+    if name in rates and any(rates[name].get(w, 0.0) < 0.03 for w in pronoun_words(req)):
+        return "pronoun the profile rarely says"
+    if any(b in low for b in banned):
+        return "bookkeeping word"
     # 1: stocks.symbol has no x-ref, so T9's read-first check skips it; the symbol must be said or read before
     for k, c in enumerate(calls):
         sym = (c.get("arguments") or {}).get("symbol")
@@ -216,7 +282,7 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set) -> str:
         return "says own profile"
     for c in calls:
         for k, v in (c.get("arguments") or {}).items():
-            if k in common.PLACE_KEYS and v in (prof["home_address"], prof["work_address"]) and not SELF_PLACE.search(req):
+            if k in PLACE_KEYS and v in (prof["home_address"], prof["work_address"]) and not SELF_PLACE.search(req):
                 return "profile place not said"
     return ""
 
@@ -236,6 +302,7 @@ def collect(args) -> None:
     catalog = catalogs()
     twords = t9.tool_words(catalog)
     phrases = train_phrases(d["rows"])
+    tables = profile_tables(d["rows"])
     train_texts = {t9.norm(r["audio_text"]) for r in d["rows"]}
     reasons, kept, seen, shapes = Counter(), [], set(), Counter()
     for g in sorted(ANS["gen"].glob("b*.json")):
@@ -250,12 +317,14 @@ def collect(args) -> None:
             if not isinstance(item, dict):
                 reasons["bad format"] += 1
                 continue
-            why = t9.check(item, judge.get(f"{batch['id']}_{k}", []), row, catalog,
+            prof = batch["context"]["user_profile"]
+            item["calls"] = map_home(item.get("calls"), prof)
+            why = t9.check(item, map_home(judge.get(f"{batch['id']}_{k}", []), prof), row, catalog,
                            lambda _sid: Env(batch["context"], catalog), twords)
             if not why and not any(c["name"].startswith(batch["app"] + ".") for c in item["calls"]):
                 why = "no public-only app call"
             if not why:
-                why = extra_problem(item, batch, catalog, phrases)
+                why = extra_problem(item, batch, catalog, phrases, tables)
             shape = (g.name, tuple(c["name"] for c in item.get("calls") or []))
             if not why and shapes[shape] >= 2:  # fix 6: at most 2 rows per batch with one tool sequence
                 why = "same shape in batch"
@@ -281,6 +350,9 @@ def collect(args) -> None:
     print(json.dumps(report, ensure_ascii=False))
 
 
+EXTRA_REGIONAL = ("liền", "lẹ")  # trial 2: "liền" in Hà Nội (0 % of its train requests); not in review_rules.REGIONAL
+
+
 def city_tables(rows: list) -> tuple:
     """Per city from real train requests: closing particle shares and the share of requests with a helper word."""
     tails, helped, n = {}, Counter(), Counter()
@@ -300,14 +372,16 @@ def city_speech(text: str, city: str, tails: dict, help_rate: float, have_rate: 
     city's real closings."""
     text = re.sub(r"TP\.\s?HCM|TP HCM", "Sài Gòn", text)
     text = re.sub(r"(?<![\wÀ-ỹ])nhe(?![\wÀ-ỹ])", "nha", text)
-    if any(h in review_rules.words(text) for h in review_rules.HELPERS) and rng.random() < max(0.0, 1 - help_rate / have_rate):
+    tail_words = review_rules.words(text)[-3:]
+    if (any(h in review_rules.words(text) for h in review_rules.HELPERS) and not any(h in tail_words for h in review_rules.HELPERS)
+            and rng.random() < max(0.0, 1 - help_rate / have_rate)):
         text = review_rules.keep_helper("", text, city, rng)  # source without one: drops "giúp tôi", maps a bare one
     mix = review_rules.CITY_HELPERS.get(city, review_rules.CITY_HELPERS["Hà Nội"])
     pick = rng.choices(list(mix), list(mix.values()))[0]
     text = re.sub(r"(?<![\wÀ-ỹ])(giúp|giùm|dùm|hộ)(?![\wÀ-ỹ])",
                   lambda m: pick.capitalize() if m.group(0)[0].isupper() else pick, text, flags=re.I)
     m = t9.TAIL.search(text)
-    if m and m.group(1) and not text.endswith("?"):
+    if m and m.group(1) and m.group(1) != " với" and not text.endswith("?"):
         t = tails.get(city) or tails["Hà Nội"]
         text = text[:m.start()] + rng.choices(list(t), list(t.values()))[0] + m.group(2)
     return review_rules.fix_format(text)
@@ -320,6 +394,12 @@ def build(args) -> None:
     forms = common.spelling_forms(d["rows"], d["avg5"])
     kept = [json.loads(x) for x in KEPT.read_text(encoding="utf-8").splitlines() if x.strip()]
     tails, help_rates = city_tables(d["rows"])
+    extra_rates = {}
+    for r in d["rows"]:
+        c = (r["context"].get("user_profile") or {}).get("city", "")
+        extra_rates.setdefault(c, Counter()).update(set(review_rules.words(r["audio_text"])) & set(EXTRA_REGIONAL))
+    size = Counter((r["context"].get("user_profile") or {}).get("city", "") for r in d["rows"])
+    extra_rates = {c: {w: k[w] / size[c] for w in EXTRA_REGIONAL} for c, k in extra_rates.items()}
     have = sum(any(h in review_rules.words(k["request"]) for h in review_rules.HELPERS) for k in kept) / max(len(kept), 1)
     out, why = [], Counter()
     for k in kept:
@@ -331,6 +411,14 @@ def build(args) -> None:
                           random.Random(f"form:{k['id']}"))
         item = {"id": k["id"], "audio": f"synth/{k['id']}.wav", "audio_text": common.match_spelling(req, [], k["calls"], forms),
                 "context": ctx, "history": [], "label": {"tool_calls": k["calls"], "tool_results": k["results"]}}
+        if re.search(r"\d+/\d+", item["audio_text"]) or [x for x in re.findall(r"\d{4,}", item["audio_text"])
+                                                             if not x.startswith("0")]:
+            why["number written as digits"] += 1  # trial 2: "120000", "29/3"; train writes 4+ digits only for phones
+            continue
+        low_words = set(review_rules.words(item["audio_text"]))
+        if any(w in low_words and extra_rates.get(city, {}).get(w, 0.0) < 0.05 for w in EXTRA_REGIONAL):
+            why["regional word the city rarely uses"] += 1
+            continue
         rates = review_rules.MARKER_RATES.get(ctx["user_profile"]["city"], {})
         if any(m in review_rules.words(item["audio_text"]) and rates.get(m, 0.0) < 0.05 for m in review_rules.REGIONAL):
             why["regional word the city rarely uses"] += 1
