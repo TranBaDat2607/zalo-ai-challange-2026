@@ -252,3 +252,64 @@ def match_spelling(variant: str, sources: list, calls: list, forms: dict) -> str
             return w
         return dom.capitalize() if w[0].isupper() else dom
     return _WORD.sub(fix, unicodedata.normalize("NFC", variant))
+
+
+# ------------------------------------------------------------------------- grounding checks (13 Nov T8/T9 review)
+_NUM = re.compile(r"\d+(?:[.,]\d+)*")
+_NUMW = r"(?:không|một|mốt|hai|ba|bốn|tư|năm|lăm|nhăm|sáu|bảy|tám|chín|mười|mươi|trăm|linh|lẻ|nghìn|ngàn|triệu|rưỡi)"
+TIME_KEYS = {"time", "start", "end", "date", "date_from", "date_to", "schedule_time", "delivery_time", "since"}
+PLACE_KEYS = {"destination", "origin", "pickup", "dropoff", "address", "location"}
+
+
+def _nums(s: str) -> set:
+    out = set()
+    for m in _NUM.findall(s):
+        out.add(m)
+        if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", m):
+            out.add(re.sub(r"[.,]", "", m))
+        elif re.fullmatch(r"\d+[.,]\d+", m):
+            out |= {m.replace(",", "."), m.replace(".", ",")}
+    return out
+
+
+def _said(text: str) -> set:
+    from lifemate.drills import parse_number
+    out = _nums(text)
+    for m in re.finditer(rf"{_NUMW}(?:\s+{_NUMW})*", text.lower()):
+        try:
+            n = parse_number(m.group())
+        except Exception:  # noqa: BLE001
+            n = None
+        if n is not None:
+            out.add(str(n))
+    return out
+
+
+def ungrounded(item: dict, texts: dict) -> list:
+    """Numbers (incl. the digits of ids such as c_8081) in string arguments that appear nowhere before the call: not
+    in the shown texts, the request, context, history or the results of earlier calls (a call's own result echoes its
+    arguments, so it does not count). [(tool, key, number)]"""
+    calls, res = item["label"]["tool_calls"], item["label"]["tool_results"]
+    base = _said(" ".join(texts.values()) + " " + item["audio_text"] + " "
+                 + json.dumps(item["context"], ensure_ascii=False) + " " + json.dumps(item["history"], ensure_ascii=False))
+    out = []
+    for i, c in enumerate(calls):
+        pool = base | _nums(json.dumps(res[:i], ensure_ascii=False))
+        for k, v in (c.get("arguments") or {}).items():
+            if k in TIME_KEYS or not isinstance(v, str) or re.fullmatch(r"[\d\-T:+.]+", v):
+                continue
+            out += [(c["name"], k, n) for n in _nums(v)
+                    if n not in pool and len(re.sub(r"\D", "", n)) >= 2 and not re.fullmatch(r"20\d\d", n)]
+    return out
+
+
+def unsourced_places(item: dict, texts: dict) -> list:
+    """Place arguments (destination, pickup...) whose text appears nowhere before the call."""
+    src = (" ".join(texts.values()) + " " + item["audio_text"] + json.dumps(item["context"], ensure_ascii=False)
+           + json.dumps(item["history"], ensure_ascii=False)).lower()
+    out = []
+    for i, c in enumerate(item["label"]["tool_calls"]):
+        pool = src + json.dumps(item["label"]["tool_results"][:i], ensure_ascii=False).lower()
+        out += [(c["name"], k, v) for k, v in (c.get("arguments") or {}).items()
+                if k in PLACE_KEYS and isinstance(v, str) and v.lower() not in pool]
+    return out

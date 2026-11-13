@@ -523,6 +523,9 @@ def build(args) -> None:
             item["label"] = {"tool_calls": k["calls"], "tool_results": k["results"]}
             rng = random.Random(f"{args.seed}:{k['id']}")
             text = noise.apply(asr_numbers(item["audio_text"], rng), rng, common.protected(item))
+            if common.unsourced_places(item, {item["audio"]: item["audio_text"]}):  # an address Gemini knew, no data gave
+                why["unsourced place"] += 1
+                continue
             out.append(common.conv("T9", r, {item["audio"]: text}, item=item, apps=k["apps"]))
         common.write(f"t9_{name}", out)
         print(json.dumps({"pool": name, "kept_by_gemini": sum(k["source"] in ids for k in kept), "left_out": why}))

@@ -4210,3 +4210,21 @@ Checked on `outputs/p3/final/t7_full.jsonl` (2,189 rows) against the 1,545 real 
   the same scenarios. Fold-0 validation has no public-only app, so T6's effect is only visible on public (the plan's
   mid-run public check guards it). Kept at its size: it is the only data on the 11 public-only apps.
 - Gate passes; mix (cap 3): full **9,698 rows, 17.57 M Qwen tokens**.
+
+### 13 Nov: T8 review → grounding checks (T8, T9), noise v2, overdone filter
+
+- **Found:** (1) stale derived values: a number swap 158 → 237 cm left the note "Kiện hàng mẫu dài 237 cm (1,58 m)"
+  (the conversion of the old value); the old checks only looked for the old value itself. (2) Unsourced ids: an entity
+  swap whose old contact id came from the history (Emily Carter, searched in an earlier turn) put the new contact's id
+  (c_8081, "Minh") in ewallet.transfer with no call returning it, which teaches inventing ids; the request still says
+  "cô ấy quên" about the old person.
+- Check (`common.ungrounded`): every number in a string argument, including the digits of ids, must appear before the
+  call (shown texts, request, context, history, results of earlier calls; a call's own result echoes its arguments and
+  does not count). Real train: 31 / 1,545 rows flagged (spoken amounts written as digits in messages, the checker's
+  false positives); T8 rows are dropped only when the swap created the flag (source clean): **20 rows** (14 entity,
+  6 number-type). Also T7's overdone-style rule on T8's Gemini rewordings: **54 rows**. Noise v2.
+- T9: place arguments found nowhere before the call (addresses Gemini knew, e.g. "Bệnh viện Bạch Mai" →
+  "78 Giải Phóng"; train has 13 such rows, 0.8 %): **12 rows dropped** (`common.unsourced_places`).
+- T8 1,491 → 1,417 built (1,279 in the mix, t8-cap 6); T9 977 → 965. Left as is: number swaps inside a correction
+  ("dài hai trăm ba mươi bảy chứ không phải tám lăm", the original corrected a digit swap) read oddly but stay valid.
+- Gate passes; mix (cap 3): full **9,634 rows, 17.44 M Qwen tokens** (encode 0 errors), fold 0 7,808.
