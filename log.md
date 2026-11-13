@@ -4349,3 +4349,24 @@ held-out half 65.63, asks 44):
 2. Neither A nor A' meets rule 1, but B >= 72.57 -> the gain is from more training, not the new data: weekend = replay +
    T2a only.
 3. No branch >= 72.57 -> no weekend run, submit 0019 (public 69.72).
+
+## 14 Nov 00:45 — Plan 3 pilot on fold 0: RESULT, rule 3 -> no weekend run (data v4 DROPPED for this round)
+
+All three kernels COMPLETE (A 00:21, B ~00:25, A' 00:31 GMT+7); every model trained to its last step (A 346/346,
+A' 351/351, B 346 steps); eval 386/386 each, none over 30 s. Paired bootstrap (`scripts/compare_runs.py`):
+
+| branch | all | random 202 | held-out apps 184 | asks | vs 0012 (95 %) |
+|---|---|---|---|---|---|
+| 0012 (base) | 71.57 | 76.97 | 65.63 | 44 | - |
+| A (v4 slice, with T7) | 70.37 | 75.28 | 64.98 | 42 (+2 repeat) | -1.19 [-3.72, +1.32] |
+| A' (v4 slice, no T7) | 71.31 | 75.18 | 67.06 | 39 (+4 repeat) | -0.26 [-2.93, +2.44] |
+| B (replay only, 346 steps) | 72.36 | 73.98 | 70.57 | 47 | +0.79 [-1.75, +3.30] |
+
+A' - B = -1.05 [-3.89, +1.75]; A - B = -1.98 [-4.82, +0.80], held-out half A - B = -5.59 [-10.33, -1.00];
+A' - A = +0.94 [-1.38, +3.31].
+Rules (fixed 13 Nov 20:48): rule 1 fails (best new-data branch A' 71.31 < 72.57 and < B + 0.5 = 72.86); rule 2 fails
+(B 72.36 < 72.57); **rule 3 applies: no weekend 14-model run; 0019 (public 69.72) stays the submission.**
+Reading: the data trains mechanically as planned (one pass, no crash, asks in range), but on fold 0 it does not beat
+more replay; the only clear signal is that the new data costs B's gain on the six held-out apps. T7 (Gemini
+rewordings) is the worst part (A < A'). All differences except A vs B on held-out apps are inside the noise.
+Quota used: ~3.4 h on each of acc7/acc8/acc9. Outputs: `outputs/p3-pilot-{a,a2,b}/`.
