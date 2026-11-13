@@ -4330,3 +4330,22 @@ infer.py. Rules: plan3_final.md section 3 (unchanged).
 Not pushed: the 0012 m1/m2 adapters are not on this machine (outputs/notes-aux holds only metrics), so the pilot needs
 the download from main and the upload of adapters + slices + readings + code to acc7-acc9 (~1.6 GB, plan3_final 7.2),
 which waits for the user's go. Week quota on acc7-acc9 resets 14 Nov 07:00 GMT+7.
+
+## 13 Nov 20:48 — Plan 3 pilot on fold 0 RUNNING (user's go 13 Nov ~20:35)
+
+Design: plan3_final.md section 3, unchanged. Data v4 slices (`scripts/p3/make_pilot.py`): A 1,107 rows / 2.00 M tokens,
+A' 1,121 rows / 2.01 M (no T7). Each kernel: GPU0 continues 0012 m1 (seed 2026), GPU1 0012 m2 (seed 2027), lr 1e-4,
+holdout splits; then the m1+m2 soup scored on the 386 validation samples with 0012's settings (avg5_train, budget 60 s,
+--denoise), sharded on the two GPUs.
+- A  `vhiminh/lifemate-p3-pilot-a` (acc8, plan `p3_pilot_A.json`; QUEUED at push, re-pushed by retry_push.sh)
+- A' `chngque/lifemate-p3-pilot-a2` (acc9, `p3_pilot_A2.json`), RUNNING 20:50
+- B  `datne11/lifemate-p3-pilot-b` (acc7, `p3_pilot_B.json`: replay only, --max-steps 346), RUNNING 20:50
+Inputs per account: `<owner>/p3pilot-in` (0012 m1/m2 adapters downloaded from main `lifemate-notes-aux`, 2 x 233 MB,
++ the branch's slice), `<owner>/lifemate-readings`, code re-uploaded 20:40 (stream code of 13 Nov).
+Decision rules (fixed before, plan3_final section 3, paired on the 386 samples; 0012 = 71.57, random half 76.97,
+held-out half 65.63, asks 44):
+1. The better of A / A' meets all five: >= 72.57; >= B + 0.5; random half >= 75.97; held-out half (184) >= 64.63;
+   asks within 44 +- 10 -> the weekend runs that branch's mix (A' >= A: without T7).
+2. Neither A nor A' meets rule 1, but B >= 72.57 -> the gain is from more training, not the new data: weekend = replay +
+   T2a only.
+3. No branch >= 72.57 -> no weekend run, submit 0019 (public 69.72).
