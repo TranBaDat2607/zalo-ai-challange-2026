@@ -38,6 +38,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import common
+import review_rules
 from make_t6 import asr_numbers
 
 sys.path.insert(0, str(common.REPO / "scripts" / "t7"))
@@ -481,8 +482,8 @@ def key_sets(rows: list) -> set:
     """(tool, key set) pairs that train's gold calls or history calls use."""
     out = set()
     for r in rows:
-        calls = list(r["label"]["tool_calls"]) + [c for h in r["history"] for c in h.get("tool_calls") or []]
-        out |= {(c["name"], frozenset(c.get("arguments") or {})) for c in calls}
+        # gold only (third review: get_quotes with "vehicle" is a history shape; train's gold is pickup + dropoff, 2/2)
+        out |= {(c["name"], frozenset(c.get("arguments") or {})) for c in r["label"]["tool_calls"]}
     gold = {c["name"] for r in rows for c in r["label"]["tool_calls"]}
     return {x for x in out if x[0] in gold}  # contacts.get: history only (4), never a gold answer
 
@@ -587,6 +588,7 @@ def speech_form(text: str, rng: random.Random) -> str:
     """Second Opus review: "TP.HCM" said as train speakers say it ("Sài Gòn"); the closing particle redrawn from train's
     closings (T9 ended in "với" 17 %, train 1.3 %). Questions keep theirs."""
     text = re.sub(r"TP\.\s?HCM|TP HCM", "Sài Gòn", text)
+    text = re.sub(r"(?<![\wÀ-ỹ])nhe(?![\wÀ-ỹ])", "nha", text)  # Gemini's "nhe": in no real reading
     m = TAIL.search(text)
     if m and m.group(1) and not text.endswith("?"):
         text = text[:m.start()] + rng.choices([x for x, _ in TRAIN_TAILS], [w for _, w in TRAIN_TAILS])[0] + m.group(2)
@@ -595,6 +597,7 @@ def speech_form(text: str, rng: random.Random) -> str:
 
 def build(args) -> None:
     d = common.load()
+    review_rules.set_marker_rates(d["rows"])
     by_id = {r["id"]: r for r in d["rows"]}
     kept = [json.loads(x) for x in KEPT.read_text(encoding="utf-8").splitlines()]
     for name, rows in common.pools(d):
@@ -619,7 +622,12 @@ def build(args) -> None:
             item["audio_text"] = common.match_spelling(k["request"], [], k["calls"], forms)  # hòa -> hoà
             item["label"] = {"tool_calls": k["calls"], "tool_results": k["results"]}
             rng = random.Random(f"{args.seed}:{k['id']}")
-            text = noise.apply(asr_numbers(item["audio_text"], rng), rng, common.protected(item))
+            text = noise.apply(asr_numbers(item["audio_text"], rng), rng, common.protected(item), common.QUESTION_MARK_SYNTH)
+            city = (item["context"].get("user_profile") or {}).get("city", "")
+            rates = review_rules.MARKER_RATES.get(city, {})
+            if any(m in review_rules.words(item["audio_text"]) and rates.get(m, 0.0) < 0.05 for m in review_rules.REGIONAL):
+                why["regional word the city rarely uses"] += 1  # final check: T9 12.8 % vs train 7.1 %
+                continue
             if common.unsourced_places(item, {item["audio"]: item["audio_text"]}):  # an address Gemini knew, no data gave
                 why["unsourced place"] += 1
                 continue

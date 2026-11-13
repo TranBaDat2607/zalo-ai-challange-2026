@@ -76,6 +76,8 @@ def swap_problem(src: dict, item: dict, kind: str) -> str:
                     return "past time moved to the future"
                 if any(re.search(rf"(?<![\d:]){re.escape(f)}(?![\d])", s) for f in _clock_forms(to) for s in sargs):
                     return "old clock time left in a text argument"
+    if re.search(r"(?<![\wÀ-ỹ])không giờ", text.lower()) and not re.search(r"(?<![\wÀ-ỹ])không giờ", stext.lower()):
+        return "midnight said"  # third review: "chiều hôm đó ... lúc không giờ" with the label at 12:00
     if kind == "number":
         olds = {v for c_old, c_new in zip(oc, nc) for k, v in (c_old.get("arguments") or {}).items()
                 if isinstance(v, int) and not isinstance(v, bool) and (c_new.get("arguments") or {}).get(k) != v}
@@ -187,7 +189,37 @@ def style_problem(source: str, variant: str, item: dict, history_texts: list) ->
     sv, ss = set(v) & SELF_PLAIN, set(s) & SELF_PLAIN
     if ss and sv - ss:
         return "self-pronoun replaced"
+    rates = MARKER_RATES.get(city)
+    if rates is not None and any(m in v and m not in s and rates.get(m, 0.0) < 0.05 for m in REGIONAL):
+        return "regional word the city rarely uses"
     return ""
+
+
+# third Opus review: T7 added "nghe" in Hà Nội 32 % (train 3 %), "coi" 13.5 % (0.6 %), "vô" 7 % (0.3 %)...
+REGIONAL = ("nghe", "coi", "vô", "nghen", "hổng", "hông", "hỉ", "chi", "tề", "mần", "tui", "nhe", "mô", "rứa", "nớ",
+            "dìa", "nhen", "hen", "trễ", "miết", "trỏng")
+MARKER_RATES: dict = {}
+
+
+def set_marker_rates(rows: list) -> None:
+    """Share of each city's train requests that say each regional word (REGIONAL)."""
+    by = {}
+    for r in rows:
+        by.setdefault((r["context"].get("user_profile") or {}).get("city", ""), []).append(set(words(r["audio_text"])))
+    MARKER_RATES.clear()
+    MARKER_RATES.update({c: {m: sum(m in w for w in ws) / len(ws) for m in REGIONAL} for c, ws in by.items() if len(ws) >= 30})
+
+
+CLOSING = {"nhé", "nha", "nghe", "nghen", "hen", "nhen", "nhá", "ạ", "với", "nè", "nhe"}
+
+
+def keep_ending(source: str, variant: str) -> str:
+    """Third review: of the T7 sources that end with no particle, the rewording added one in 72 %. When the source's
+    last word is not a closing particle, a closing particle the rewording ends with is removed."""
+    if (words(source) or [""])[-1] in CLOSING:
+        return variant
+    m = re.search(r"[,\s]+(nhé|nha|nghe|nghen|hen|nhen|nhá|ạ|với|nè|nhe)(\s*[.?!…]?)$", variant, re.I)
+    return variant[:m.start()] + (m.group(2).strip() or ".") if m else variant
 
 
 CITY_DIALECTS = {"Hà Nội": "BN", "TP.HCM": "BN", "Đà Nẵng": "BTN", "Cần Thơ": "N", "Huế": "T"}
@@ -211,6 +243,7 @@ def fix_format(text: str) -> str:
 
 
 HELPERS = ("giúp", "giùm", "dùm", "hộ")
+HELPER_OBJ = "tôi|tui|mình|tớ|em|anh|chị|con|cô|chú|bác|cháu|bà|ông|ba|mẹ|bố|má"
 
 
 CITY_HELPERS = {"TP.HCM": {"giúp": 40, "dùm": 34, "giùm": 68, "hộ": 4}, "Đà Nẵng": {"giúp": 43, "dùm": 5, "giùm": 51, "hộ": 8},
@@ -226,7 +259,14 @@ def keep_helper(source: str, variant: str, city: str = "", rng=None) -> str:
         return variant
     if have:
         own = have.pop()
-    else:  # the rewording adds one: the city's own mix (train counts), not Gemini's giùm
+    else:
+        # the source has none: Gemini added "giúp tôi" (T7 82 % of rows with a helper word, train 41 %); drop the
+        # helper with its pronoun; a bare one left ("với", no pronoun) takes the city's own mix (train counts)
+        variant = re.sub(rf"(?<![\wÀ-ỹ])(?:giúp|giùm|dùm|hộ)\s+(?:{HELPER_OBJ})(?![\wÀ-ỹ])\s*", "", variant, flags=re.I)
+        variant = re.sub(r"\s+([,.!?…])", r"\1", variant).strip()
+        variant = variant[:1].upper() + variant[1:]
+        if not any(h in words(variant) for h in HELPERS):
+            return variant
         mix = CITY_HELPERS.get(city, CITY_HELPERS["Hà Nội"])
         own = rng.choices(list(mix), list(mix.values()))[0] if rng else max(mix, key=mix.get)
     def one(m):
