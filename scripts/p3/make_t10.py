@@ -28,7 +28,8 @@ from pathlib import Path
 import common
 import make_t9 as t9
 import review_rules
-from make_t6 import asr_numbers
+from make_t6 import SPAN, asr_numbers  # noqa: F401
+from lifemate.drills import DIGIT_SHARE, parse_number, say_number
 
 sys.path.insert(0, str(common.REPO / "scripts"))
 import make_synth as ms  # noqa: E402
@@ -44,6 +45,10 @@ STATES = {"grocery": ms.groc_state, "ecommerce": ms.ecom_state, "recipes": ms.re
           "train_bus_tickets": ms.trip_state, "event_tickets": ms.ev_state, "stocks": ms.st_state,
           "translator": lambda c: {}}
 COMPANIONS = ["reminders", "calendar", "notes", "sms", None, None]
+# Full-run review (14 Nov): train's 217 asks never ask a count; a user booking for themselves without a number gets one
+# seat/ticket; "đã tập yoga rồi" means today. These are not asked (rows asking them are dropped in collect too).
+NO_ASK = {("train_bus_tickets.book", "seats"), ("event_tickets.book", "quantity"), ("ecommerce.add_to_cart", "quantity"),
+          ("habit_tracker.log", "date")}
 ASK_SHARE = 0.14  # train: 14.0 % of requests end in sys.ask_missing_info (217 / 1,545); per request, so x per batch
 NONE_SHARE = 0.07  # train: 7.2 % have no call; made in build by removing the app the request needs (as T5)
 
@@ -114,6 +119,7 @@ RULES = """Yêu cầu riêng cho lượt này:
   địa chỉ đầy đủ trong hồ sơ (như ví dụ thật), không điền chữ "nhà".
 - Số tiền, ngày tháng nói bằng chữ như người thật nói (không viết "120000", "29/3").
 - Không thêm tham số tuỳ chọn người dùng không nói (vd không thêm repeat khi tạo nhắc nhở).
+- Đặt/mua cho chính mình mà không nói số lượng thì số lượng là 1 (như dữ liệu thật), không hỏi lại.
 - Nội dung tin nhắn/ghi chú đúng ý người nói, không thêm ý mới, không bỏ ý của họ.
 - Địa điểm trong lời gọi là đúng chữ người dùng nói (tên bãi, tên trạm), không thay bằng địa chỉ trong dữ liệu.
 - Chỉ một từ cuối câu (nhé/nha/nghe...), không lặp "giùm chị" hai lần.
@@ -175,11 +181,12 @@ def prepare(args) -> None:
     asks = [r for r in d["rows"] if r["id"] not in d["hold"] and not r["history"] and r["label"]["tool_calls"]
             and r["label"]["tool_calls"][-1]["name"] == t9.ASK]
     BATCHES.mkdir(parents=True, exist_ok=True)
-    for f in BATCHES.glob("b*.json"):
-        f.unlink()
+    if not args.offset:
+        for f in BATCHES.glob("b*.json"):
+            f.unlink()
     apps = sorted(STATES)
     turn = Counter()  # fix 6: each app's tools in rotation, so every tool gets requests
-    for n in range(args.batches):
+    for n in range(args.offset, args.offset + args.batches):
         c = ms.Ctx(random.Random(f"{args.seed}:{n}"))
         app = apps[n % len(apps)]
         states = {app: make_state(app, c)}
@@ -197,14 +204,18 @@ def prepare(args) -> None:
         own = sorted(t for t in catalog if t.startswith(app + "."))
         askable = [(t, k) for t in own if catalog[t].get("kind") == "write"
                    for k in catalog[t].get("parameters", {}).get("required", [])
-                   if not catalog[t]["parameters"]["properties"].get(k, {}).get("x-ref")]
+                   if not catalog[t]["parameters"]["properties"].get(k, {}).get("x-ref") and (t, k) not in NO_ASK]
         targets = []
         for k in range(args.per):
             tgt = own[turn[app] % len(own)]
             two = comp and ((small and k % 2 == 1) or k == args.per - 1)  # trial 3: 40 / 113 one-call requests
             targets.append(f"{tgt}|{comp}" if two else tgt)
             turn[app] += 1
-        if askable and c.rng.random() < ASK_SHARE * args.per:  # When2Call: requests that lack one required value
+        if askable and args.ask_per:  # extra ask batches: the first ask_per requests are asks
+            for j in range(min(args.ask_per, args.per)):
+                t, k = c.rng.choice(askable)
+                targets[j] = f"ask:{t}:{k}"
+        elif askable and c.rng.random() < ASK_SHARE * args.per:  # When2Call: requests that lack one required value
             t, k = c.rng.choice(askable)
             targets[0] = f"ask:{t}:{k}"
         (BATCHES / f"b{n:04d}.json").write_text(json.dumps(
@@ -268,7 +279,8 @@ PRONOUNS = ("tôi", "tui", "mình", "tớ", "em", "anh", "chị", "bác", "cô",
 # Trial 2 review: description verbs real users never say (each checked to have 0 train requests at run time)
 BOOKKEEPING = ("ghi nhận", "kết thúc", "điểm danh", "tra cứu", "tạo yêu cầu", "trạng thái", "phiên đỗ", "chuỗi ngày",
                "đang nắm", "tích thói quen", "báo giá", "cập nhật", "danh mục", "theo dõi thói quen", "tích",
-               "tiện thể", "vậy kìa", "danh sách đã lưu", "mục đã lưu")  # trial 4
+               "tiện thể", "vậy kìa", "danh sách đã lưu", "mục đã lưu",  # trial 4
+               "trừ bớt")  # full run: 43 of 72 pantry consume rows, echoing "(trừ vào số còn)"
 BOOKKEEPING_MAX = 2  # trial 3: "cập nhật" 2, "danh mục" 1 train requests: banned when said in <= 2 of 1,545
 
 
@@ -307,7 +319,14 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: 
     """Trial review fixes (14 Nov): 1, 3, 5 of trial 1; pronouns and bookkeeping words of trial 2."""
     req, calls, results = item["request"], item["calls"], item.get("results") or []
     low = req.lower()
-    rates, banned, conv = tables
+    rates, banned, conv = tables[:3]
+    if re.search(r"(cách (nấu|làm)|nấu (sao|răng|thế nào|ra sao)|mấy bước|các bước)", low) and not any(
+            c["name"] in ("recipes.get", "recipes.save") for c in calls) and any(c["name"] == "recipes.search" for c in calls):
+        return "recipe method without recipes.get"  # full-run review: 27 of 54 method requests stopped at search
+    rel = tables[3] if len(tables) > 3 else {}
+    pname = batch["context"]["user_profile"]["name"]
+    if any(re.search(rf"(?<![\wÀ-ỹ]){w}(?![\wÀ-ỹ])", low) and rel.get(pname, {}).get(w, 0) == 0 for w in ("vợ", "chồng")):
+        return "relation the profile never says"  # Em Linh "vợ Hằng": 0 of 219 train rows
     n, keys = conv
     off = [(t, k) for t, k in t9.off_convention(calls, n, keys)
            if not (t == "calendar.list_events" and k in ("date_from", "date_to"))]  # 17 % in train, right on a named day
@@ -333,7 +352,8 @@ def extra_problem(item: dict, batch: dict, catalog: dict, phrases: set, tables: 
             lists = [v for v in r.values() if isinstance(v, list)]
             if lists and not any(lists):
                 return "read finds nothing"  # trial 4: "vé tôi đã đặt" with no booking
-    target = batch.get("targets", [""] * 99)[int(item.get("_k", 0))] if batch.get("targets") else ""
+    tl = batch.get("targets") or []
+    target = tl[int(item.get("_k", 0))] if int(item.get("_k", 0)) < len(tl) else ""
     other = target.partition("|")[2]
     if other and not any(c["name"].startswith(other + ".") for c in calls):
         return "two-app target not met"
@@ -385,6 +405,10 @@ def check_any(item: dict, judge: list, row: dict, catalog: dict, make_env, tword
     if not target.startswith("ask:"):
         return t9.check(item, judge, row, catalog, make_env, twords)
     _, tool, param = target.split(":")
+    if (tool, param) in NO_ASK:
+        return "count/date ask train never makes"
+    if param == "quantity" and re.search(r"(?<![\wÀ-ỹ])(cái|chiếc|một)(?![\wÀ-ỹ])", str(item.get("request", "")).lower()):
+        return "count ask with a count said"
     want = {"tool_name": tool, "params": [param]}
     for cs in (calls, judge):
         if not cs or cs[-1].get("name") != t9.ASK or (cs[-1].get("arguments") or {}) != want:
@@ -419,7 +443,8 @@ def lower_case_table(rows: list) -> set:
         toks = re.findall(r"[^\W\d_]+", r["audio_text"])
         for t in toks[1:]:
             (cap if t[:1].isupper() else low)[t.lower()] += 1
-    return {w for w, n in low.items() if n >= 5 and cap[w] == 0}
+    desc = Counter(w for t in catalogs().values() for w in re.findall(r"[^\W\d_]+", t.get("description", "")) if w.islower())
+    return {w for w, n in low.items() if n >= 2 and cap[w] == 0} | {w for w in desc if cap[w] == 0}
 
 
 def lower_names(text: str, ok: set) -> str:
@@ -455,7 +480,12 @@ def collect(args) -> None:
     catalog = catalogs()
     twords = t9.tool_words(catalog)
     phrases = train_phrases(d["rows"])
-    tables = (*profile_tables(d["rows"]), t9.conventions(d["rows"]))
+    rel = {}
+    for r in d["rows"]:
+        nm = (r["context"].get("user_profile") or {}).get("name", "")
+        low_r = r["audio_text"].lower()
+        rel.setdefault(nm, Counter()).update(w for w in ("vợ", "chồng") if re.search(rf"(?<![\wÀ-ỹ]){w}(?![\wÀ-ỹ])", low_r))
+    tables = (*profile_tables(d["rows"]), t9.conventions(d["rows"]), rel)
     lower_ok = lower_case_table(d["rows"])
     train_texts = {t9.norm(r["audio_text"]) for r in d["rows"]}
     reasons, kept, seen, shapes = Counter(), [], set(), Counter()
@@ -470,6 +500,9 @@ def collect(args) -> None:
         for k, item in enumerate(gen):
             if not isinstance(item, dict):
                 reasons["bad format"] += 1
+                continue
+            if k >= len(batch.get("targets") or [None] * batch["per"]):
+                reasons["more items than asked"] += 1
                 continue
             prof = batch["context"]["user_profile"]
             item["request"] = lower_names(str(item.get("request", "")), lower_ok)
@@ -546,7 +579,12 @@ def profile_helpers(rows: list) -> dict:
             n = len(re.findall(rf"(?<![\wÀ-ỹ]){h}(?![\wÀ-ỹ])", r["audio_text"].lower()))
             if n:
                 mix.setdefault((p.get("name", ""), p.get("city", "")), Counter())[h] += n
-    return {k: dict(v) for k, v in mix.items() if sum(v.values()) >= 10}
+    out = {k: dict(v) for k, v in mix.items() if sum(v.values()) >= 10}
+    by_name = {}
+    for (name, _city), v in mix.items():
+        by_name.setdefault(name, Counter()).update(v)
+    out.update({(name, "*"): dict(v) for name, v in by_name.items() if sum(v.values()) >= 10})
+    return out
 
 
 def city_speech(text: str, city: str, tails: dict, help_rate: float, have_rate: float, rng: random.Random,
@@ -572,6 +610,32 @@ def city_speech(text: str, city: str, tails: dict, help_rate: float, have_rate: 
     return review_rules.fix_format(text)
 
 
+def measured_shares(d: dict) -> dict:
+    """Digit share before each unit in train's averaged readings, as the gate measures it (G4). The full run failed G4
+    by 0.003 with drills.DIGIT_SHARE (ngàn 0.39 there, 0 of 11 in the readings; phút 0.58, readings 0.79)."""
+    import data_gate
+    ref = data_gate.unit_counts([d["avg5"][r["audio"]] for r in d["rows"]])
+    out = dict(DIGIT_SHARE)
+    out.update({u: dg / (dg + wd) for u, (dg, wd) in ref.items() if dg + wd >= 10})
+    return out
+
+
+def heard_numbers(text: str, rng: random.Random, shares: dict) -> str:
+    """make_t6.asr_numbers with the measured shares."""
+    def one(m):
+        num, unit = m.group(1), m.group(2)
+        try:
+            n = parse_number(num.lower())
+        except Exception:  # noqa: BLE001
+            return m.group(0)
+        if n is None or n >= 1000 or (num.isdigit() and str(n) != num):
+            return m.group(0)
+        said = str(n) if rng.random() < shares.get(unit.lower(), 0.0) else (
+            num if not num.isdigit() else say_number(n, rng, unit_follows=True))
+        return f"{said} {unit}"
+    return SPAN.sub(one, text)
+
+
 def build(args) -> None:
     d = common.load()
     review_rules.set_marker_rates(d["rows"])
@@ -579,6 +643,7 @@ def build(args) -> None:
     forms = common.spelling_forms(d["rows"], d["avg5"])
     kept = [json.loads(x) for x in KEPT.read_text(encoding="utf-8").splitlines() if x.strip()]
     tails, help_rates = city_tables(d["rows"])
+    shares = measured_shares(d)
     north = phrase_rates(d["rows"], NORTHERN)
     helper_mix = profile_helpers(d["rows"])
     extra_rates = {}
@@ -595,7 +660,8 @@ def build(args) -> None:
         ctx["installed_apps"] = {a: {"tools": v["tools"]} for a, v in ctx["installed_apps"].items()}
         city = ctx["user_profile"]["city"]
         req = city_speech(k["request"], city, tails, help_rates.get(city, 0.4), max(have, 1e-9),
-                          random.Random(f"form:{k['id']}"), helper_mix.get((ctx["user_profile"]["name"], city)))
+                          random.Random(f"form:{k['id']}"), helper_mix.get((ctx["user_profile"]["name"], city))
+                          or helper_mix.get((ctx["user_profile"]["name"], "*")))
         item = {"id": k["id"], "audio": f"synth/{k['id']}.wav", "audio_text": common.match_spelling(req, [], k["calls"], forms),
                 "context": ctx, "history": [], "label": {"tool_calls": k["calls"], "tool_results": k["results"]}}
         if re.search(r"\d+/\d+", item["audio_text"]) or [x for x in re.findall(r"\d{4,}", item["audio_text"])
@@ -607,6 +673,9 @@ def build(args) -> None:
             why["two closings or a helper twice"] += 1  # trial 3; train: 1.7 % and 1 of 1,545
             continue
         lowt = item["audio_text"].lower()
+        if re.search(r"(?<![\wÀ-ỹ])không đi\W*$", lowt):
+            why["ends in 'không đi'"] += 1  # full-run review
+            continue
         if re.search(r"(?<![\wÀ-ỹ])với\s+(nhé|nha|nghe|nghen|hen|nhen)\W*$", lowt) or len(re.findall(
                 r"(?<![\wÀ-ỹ])với(?![\wÀ-ỹ])", lowt)) > 1:
             why["với with a closing or twice"] += 1  # trial 4
@@ -628,14 +697,59 @@ def build(args) -> None:
             why["unsourced place"] += 1
             continue
         rng = random.Random(f"{args.seed}:{k['id']}")
-        text = noise.apply(asr_numbers(item["audio_text"], rng), rng, common.protected(item), common.QUESTION_MARK_SYNTH)
+        text = noise.apply(heard_numbers(item["audio_text"], rng, shares), rng, common.protected(item),
+                           common.QUESTION_MARK_SYNTH)
         out.append(common.conv("T10", {"id": k["id"]}, {item["audio"]: text}, item=item, apps=k["apps"]))
+    out = drop_near_duplicates(out, why)
+    out = balance(out, why, args.seed)
     nones = no_call_rows(out, args.seed)
     common.write("t10_full", out + nones)
     common.write("t10_fold0", out + nones)  # the 11 apps are in no validation sample, fold 0 = full
     asks = sum(r["item"]["label"]["tool_calls"][-1]["name"] == t9.ASK for r in out)
     print(json.dumps({"kept_by_gemini": len(kept), "rows": len(out) + len(nones), "asks": asks, "no_call": len(nones),
                       "left_out": dict(why)}, ensure_ascii=False))
+
+
+TRANSLATOR_CAP = 50  # full run: 91 translator rows (one tool, not in train), 78 opening "Dịch"
+
+
+def balance(rows: list, why: Counter, seed: int) -> list:
+    """Full-run review: translator over-represented by the per-app rotation; asks capped at train's 14 %."""
+    rng = random.Random(f"balance:{seed}")
+    rng.shuffle(rows)
+    out, tr, dich, asks = [], 0, 0, []
+    for r in rows:
+        calls = r["item"]["label"]["tool_calls"]
+        if any(c["name"].startswith("translator.") for c in calls):
+            opens = r["item"]["audio_text"].lower().startswith("dịch")
+            if tr >= TRANSLATOR_CAP or (opens and dich >= TRANSLATOR_CAP // 2):
+                why["translator cap"] += 1
+                continue
+            tr += 1
+            dich += opens
+        if calls and calls[-1]["name"] == t9.ASK:
+            asks.append(r)
+            continue
+        out.append(r)
+    keep = round(ASK_SHARE / (1 - ASK_SHARE - NONE_SHARE) * len(out))  # asks / all = 14 % once no-call rows are added
+    why["ask cap"] += max(0, len(asks) - keep)
+    out += asks[:keep]
+    out.sort(key=lambda r: r["item"]["id"])
+    return out
+
+
+def drop_near_duplicates(rows: list, why: Counter) -> list:
+    """Full run: "nạp một trăm ngàn vô thẻ xe buýt" five times. A request whose word set overlaps an earlier kept
+    one by Jaccard >= 0.8 is dropped (the acceptance rule's near-duplicate measure)."""
+    kept, sets = [], []
+    for r in rows:
+        w = set(re.findall(r"[^\W_]+", r["item"]["audio_text"].lower()))
+        if any(w and len(w & x) / len(w | x) >= 0.8 for x in sets):
+            why["near duplicate"] += 1
+            continue
+        kept.append(r)
+        sets.append(w)
+    return kept
 
 
 GROUP = {a["id"]: a.get("group", "") for a in json.loads(
@@ -681,6 +795,8 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=101)
     p.add_argument("--per", type=int, default=4)
     p.add_argument("--batches", type=int, default=40)
+    p.add_argument("--offset", type=int, default=0, help="first batch number; > 0 keeps the batches already there")
+    p.add_argument("--ask-per", type=int, default=0, help="ask targets per batch (extra ask batches)")
     r = sub.add_parser("run")
     r.add_argument("--stage", choices=["gen", "judge"], required=True)
     r.add_argument("--agy", default=str(Path.home() / ".local" / "bin" / "agy"))
