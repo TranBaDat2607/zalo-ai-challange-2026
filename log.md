@@ -4517,3 +4517,21 @@ Final build (14 Nov ~15:00, generation STOPPED here at the user's word): 1,641 k
 92, pantry 32, returns 25, stocks 18, top-up 7; no count asks), no call 7.0 %; query case mismatches 0 of 390;
 non-latin 0; distinct tool sequences 8.1 % (41.3 % on 113-row slices): rule 3 fails as stated. Rule 5 and the overall
 judgement (long training, expected score effect of all plan-3 data) go to one comprehensive Opus review.
+
+## 14 Nov ~16:00 — Final data review (comprehensive Opus): data v4 DROPPED, T10 one run only after fixes
+Report: scratchpad `final_data_review.md` (not in repo). Rule 5 on 40 new T10 rows (seed 23): 4 WRONG, 5 STYLE, 31 OK
+-> FAILS; 3 of 4 WRONG are one bug: public_transit.next_departures `route` = "Tuyến N" in 44 of 48 T10 calls, while
+the catalog example is "32" and T6/synth pass the bare number (checked by Claude: T6 16/16 bare); the fourth asks an
+alert direction the quote makes obvious (4 rows). Audit: v4 is 76.5 % copies of train gold tokens (T2a 54 % distinct
+requests, T6 4.1 % distinct tool sequences); synthetic hearing noise ~1/3 of real (T10 WER 0.030 vs avg5 0.085);
+T10 name pools small (events 14, recipes 17, symbols 10 distinct); "coi" ~50 % of non-Hà Nội T10 rows (train
+0.07-0.32); T10 asks 53 % parking (92 asks vs 45 bookings), returns 25 asks / 0 executed; leakage clean in fold-0
+files, but t3_full holds 351 holdout texts that load_extras cannot catch (packs have no source). Code finding (checked
+by Claude): train.py encode_extra passes rename=None, so --mask-names never applies to --extra rows (pilot A/A' ~80 %
+unmasked items vs B ~30 % masked): a plausible, unproven cause of the held-out-app loss.
+Verdict: do not train on T2a-T9. T10 only after fixes F1 mask names on extra rows, F2 route "Tuyến N" -> "N",
+F3 drop inferable direction asks and "bán hết" quantity ask, cap parking asks ~25, F4 re-noise T10 heard texts to
+train's rate; then K1 (fold-0, B-matched, 554 T10 rows, replay 0.6/side 0.15, 346 steps; pass = overall >= 71.36,
+held-out half >= 68.57, random half >= 72.98, asks 47 +- 10, repairs <= B + 2) and K2 (four aux-full4 copies + all
+fixed T10, one pass ~730 steps, soup, public); submit K2 only if K1 passes and K2 public >= 70.22, else 0019 stays.
+Fold 0 cannot see T10's apps: K1 can only show harm. Waiting for the user's decision.
