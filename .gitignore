@@ -35,3 +35,5 @@ notes_v2/*
 
 # hearing analysis row dumps (derived from competition data)
 scripts/hearing_analysis/*.json
+lifemate_final*.tar.gz
+lifemate_final/
