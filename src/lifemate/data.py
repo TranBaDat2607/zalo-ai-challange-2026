@@ -8,6 +8,8 @@ from pathlib import Path
 LOCAL_ROOT = Path(__file__).resolve().parents[2] / "train+public_test"
 KAGGLE_INPUT = Path("/kaggle/input")
 _SKIP_DIRS = {"audio", "zaic_tools"}
+# id_set("cv:K") = what a fold-K model is not trained on; "cvscore:K" = what it is scored on, in two parts.
+_CV_PARTS = {"cv": ("holdout",), "cvscore": ("held", "random"), "cvheld": ("held",), "cvrandom": ("random",)}
 
 
 def walk_input(filename: str, base: Path = KAGGLE_INPUT):
@@ -44,6 +46,10 @@ def id_set(spec: str) -> set:
     if spec.startswith("fold:"):  # the 3 folds outside the validation set (scripts/make_dpo_folds.py)
         folds = json.loads((Path(__file__).parent / "folds_dpo.json").read_text(encoding="utf-8"))
         return set(folds[spec.split(":", 1)[1]])
+    kind, _, fold = spec.partition(":")
+    if kind in _CV_PARTS and fold:  # four-fold cross-validation, fold 0 = 'splits' (scripts/make_cv_folds.py)
+        folds = json.loads((Path(__file__).parent / "folds_cv.json").read_text(encoding="utf-8"))
+        return set().union(*(folds[part][fold] for part in _CV_PARTS[kind]))
     return set(json.loads(Path(spec).read_text(encoding="utf-8")))
 
 

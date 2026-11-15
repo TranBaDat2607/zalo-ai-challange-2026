@@ -35,3 +35,22 @@ notes_v2/*
 
 # hearing analysis row dumps (derived from competition data)
 scripts/hearing_analysis/*.json
+lifemate_final*.tar.gz
+lifemate_final/
+
+# Working notes, plans and the experiment log: kept locally, not part of the repo
+/log.md
+/submissions.md
+/eda.md
+/research_report.md
+/improve_plan.md
+/improvment_plan2.md
+/improvment_plan3.md
+/plan3_final.md
+/ASR_IMPROVEMENT_PLAN.md
+/METHODOLOGY_REVIEW.md
+
+# Derived files: scratch analyses, generated submissions and figures (rebuilt by the scripts)
+.cache/
+output/
+figures/

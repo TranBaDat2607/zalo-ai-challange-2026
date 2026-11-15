@@ -12,16 +12,17 @@ import json
 import math
 import os
 import random
+import signal
 import sys
 import time
 from pathlib import Path
 
 import torch
-from peft import LoraConfig, get_peft_model, set_peft_model_state_dict
+from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
 from safetensors.torch import load_file
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from . import contrast, data, models, prompts, schedule, view
+from . import contrast, data, models, prompts, schedule, stream, view
 from .noise import ConfusionNoise
 from .prompts import encode_conversation
 
@@ -149,6 +150,212 @@ def load_notes(arg: str, holdout: set, drop_held: bool = False) -> dict:
     return notes
 
 
+def load_init_adapter(model, spec: str, rank_r: int) -> None:
+    """Loads a saved LoRA adapter into the freshly wrapped model (plan 3: continue a trained adapter)."""
+    from .infer import resolve_adapter
+    folder = Path(resolve_adapter(spec))
+    config = json.loads((folder / "adapter_config.json").read_text())
+    if config.get("r") != rank_r:
+        raise SystemExit(f"--init-adapter has rank {config.get('r')}, the run uses --lora-r {rank_r}")
+    weights = load_file(str(folder / "adapter_model.safetensors"))
+    result = set_peft_model_state_dict(model, weights)
+    unexpected = list(getattr(result, "unexpected_keys", []) or [])
+    missing = [k for k in (getattr(result, "missing_keys", []) or []) if "lora_" in k]
+    if unexpected or missing:
+        raise SystemExit(f"--init-adapter does not fit: {len(unexpected)} unexpected keys (e.g. {unexpected[:2]}), "
+                         f"{len(missing)} LoRA weights missing (e.g. {missing[:2]})")
+    print(f"init adapter: {len(weights)} tensors from {folder}", flush=True)
+
+
+def resolve_file(spec: str) -> Path:
+    if not spec.startswith("auto:"):
+        return Path(spec)
+    name = spec[len("auto:"):]
+    found = [folder / name for folder in data.walk_input(name)]
+    if not found:
+        raise SystemExit(f"no {name} under /kaggle/input")
+    return found[0]
+
+
+def load_extras(spec: str, holdout: set) -> tuple:
+    """(rows, file paths) of the new-data files. Rows derived from a held-out sample (field "source") are refused."""
+    paths = [resolve_file(s) for s in spec.split(",") if s.strip()]
+    rows = [json.loads(line) for p in paths for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+    kinds = {}
+    for r in rows:
+        kinds[r.get("kind")] = kinds.get(r.get("kind"), 0) + 1
+    bad = set(kinds) - {"conv", "drill", "tools"}
+    if bad:
+        raise SystemExit(f"unknown extra kinds {sorted(bad)}")
+    leaked = sorted({r["source"] for r in rows if r.get("source") in holdout})
+    if leaked:
+        raise SystemExit(f"{len(leaked)} held-out samples are sources of extra rows, e.g. {leaked[:3]}")
+    print(f"extra rows: {len(rows)} {kinds} from {[str(p) for p in paths]}", flush=True)
+    return rows, paths
+
+
+def train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, tok, history_ok, holdout, out, device,
+                 dtype, rank, world, n_samples, bank=None, noise=None) -> dict:
+    """Plan 3: one pass over --extra with replay, on ``world`` processes, resumable (lifemate.stream)."""
+    extras, paths = load_extras(args.extra, holdout)
+    # New conversations may use apps train lacks: their tools come from the public catalog, train's specs win otherwise.
+    extra_catalog = {**data.load_catalog("public_test", data.find_root("public_test")), **catalog}
+    n_side = len(encoded) - n_main
+    order = stream.build_order(len(extras), n_main, n_side, args.replay_share, args.replay_side, args.seed)
+    fingerprint = stream.order_hash(order, stream.files_hash(paths))
+    G = args.grad_accum
+    if G % world:
+        raise SystemExit(f"--grad-accum {G} must be a multiple of the {world} processes")
+    total_steps = math.ceil(len(order) / G)
+    warmup = max(10, round(total_steps * args.warmup_frac))
+    counts = {k: sum(1 for kind, _ in order if kind == k) for k in "xms"}
+    print(json.dumps({"stream": {"items": len(order), "extra": counts["x"], "replay_main": counts["m"],
+                                 "replay_side": counts["s"], "steps": total_steps, "warmup": warmup,
+                                 "processes": world, "items_per_step": G, "fingerprint": fingerprint}}), flush=True)
+
+    def encode_extra(k: int):
+        row, r = extras[k], random.Random(f"{args.seed}:x:{k}")  # its own stream: the same on any resume
+        if row["kind"] == "conv":
+            # 14 Nov review: extra rows get what the replayed synthetic rows get (they had neither): made-up names at
+            # --mask-names, and the run's hearing simulation (the readings view in a view run, else the confusion noise)
+            # instead of the file's own texts (about a third of real hearing errors).
+            item, texts, rename = row["item"], row["texts"], None
+            if args.mask_names and r.random() < args.mask_names:
+                rename = prompts.renamer(prompts.masked_names(item, extra_catalog, r))
+            if bank is not None or noise is not None:
+                gold = prompts.gold_transcripts(item)
+                if bank is not None:
+                    texts = {a: bank.view(t, r) if a == item["audio"] else bank.readings(t, r)[0] for a, t in gold.items()}
+                else:
+                    texts = {a: noise.apply(t, r) for a, t in gold.items()}
+            ids, labels = encode_conversation(item, texts, extra_catalog, tok, args.denoise, args.max_seq_len,
+                                              args.tool_drop, r, history_ok, rename, None)
+        elif row["kind"] == "tools":
+            ids, labels = prompts.encode_tool_pack(row["pack"], extra_catalog, tok)
+        else:
+            ids, labels = prompts.encode_drill_pack(row["pack"], tok)
+        if len(ids) > args.max_seq_len:
+            return None
+        return torch.tensor([ids]), torch.tensor([labels])
+
+    state_file = out / "state.pt"
+    source = out if state_file.exists() else stream.find_state(args.resume) if args.resume else None
+    step, position, tokens, skipped, restarts, sessions = 0, 0, 0, 0, 0, []
+    if source is not None:
+        state = torch.load(source / "state.pt", map_location="cpu", weights_only=False)
+        if state["fingerprint"] != fingerprint or state["total_steps"] != total_steps:
+            raise SystemExit(f"{source}/state.pt belongs to another pass (data, order or settings differ)")
+        set_peft_model_state_dict(model, state["lora"])
+        optim.load_state_dict(state["optim"])
+        scaler.load_state_dict(state["scaler"])
+        step, position, tokens, skipped = state["step"], state["position"], state["tokens"], state["skipped"]
+        restarts, sessions = state["restarts"], state["sessions"]
+        print(f"resumed from {source}: step {step} of {total_steps}, item {position} of {len(order)}", flush=True)
+        del state
+    else:
+        stream.broadcast_params(params, world)
+    if source is not out:
+        sessions = sessions + [{"started_step": step}]
+
+    lead = rank == 0
+    started = time.monotonic()
+    deadline = started + args.max_hours * 3600
+    stop = {"term": False}
+    signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("term", True))  # jobs.py's deadline: save, then exit
+
+    saved = {"step": -1}
+
+    def save(final: bool = False) -> None:
+        if saved["step"] == step and not final:
+            return
+        saved["step"] = step
+        if lead:
+            sessions[-1].update({"ended_step": step, "minutes": round((time.monotonic() - started) / 60, 1)})
+            stream.save_state(state_file, {"lora": {k: v.detach().cpu() for k, v in get_peft_model_state_dict(model).items()},
+                                           "optim": optim.state_dict(), "scaler": scaler.state_dict(), "step": step,
+                                           "position": position, "tokens": tokens, "skipped": skipped,
+                                           "restarts": restarts, "sessions": sessions, "fingerprint": fingerprint,
+                                           "total_steps": total_steps, "finished": final})
+            model.save_pretrained(out / "adapter")
+        stream.barrier(world)
+
+    model.train()
+    running, running_n = 0.0, 0
+    while position < len(order):
+        size = min(G, len(order) - position)
+        for p in stream.my_positions(position, size, rank, world):
+            kind, i = order[p]
+            enc = encode_extra(i) if kind == "x" else encoded[i] if kind == "m" else encoded[n_main + i]
+            if enc is None:
+                skipped += 1
+                continue
+            ids, labels = enc
+            try:
+                with torch.autocast(device, dtype=dtype, enabled=dtype == torch.float16):
+                    running += backward_loss(model, ids.to(device), labels.to(device), scaler, 1 / size)
+                running_n += 1
+                tokens += ids.shape[1]
+            except torch.cuda.OutOfMemoryError:  # this process loses its part of the step; the others keep theirs
+                print(json.dumps({"skipped_tokens": ids.shape[1], "step": step}), flush=True)
+                for q in params:
+                    q.grad = None
+                torch.cuda.empty_cache()
+                skipped += 1
+        position += size
+        stream.allreduce_grads(params, world)
+        scaler.unscale_(optim)
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        lr = schedule.cosine(step, warmup, total_steps, args.lr)  # by steps only: every process and session agree
+        for group in optim.param_groups:
+            group["lr"] = lr
+        scaler.step(optim)
+        scaler.update()
+        optim.zero_grad(set_to_none=True)
+        step += 1
+        want_stop = time.monotonic() > deadline or stop["term"] or bool(args.stop_step and step >= args.stop_step)
+        want_restart = rss_gb() > args.max_rss_gb and restarts < args.max_restarts
+        loss_sum, loss_n, n_stop, n_restart = stream.all_sum([running, running_n, want_stop, want_restart], world)
+        if step % 20 == 0 or step == 1:
+            print(json.dumps({"step": step, "of": total_steps, "item": position, "loss": round(loss_sum / max(loss_n, 1), 4),
+                              "lr": round(lr, 7), "elapsed_min": round((time.monotonic() - started) / 60, 1),
+                              "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
+                              "rss_gb": round(rss_gb(), 1), "skipped": skipped}), flush=True)
+        if step % 20 == 0 or step == 1:
+            running, running_n = 0.0, 0
+        if step % 20 == 0:
+            gc.collect()
+            _LIBC.malloc_trim(0)
+        if position >= len(order):
+            break
+        if n_stop or n_restart or step % args.save_every == 0:
+            if n_restart and not n_stop:
+                restarts += 1
+            save()
+            if n_stop:
+                print(f"stopping at step {step} of {total_steps} (deadline or SIGTERM); state saved", flush=True)
+                break
+            if n_restart:
+                print(f"restarting at step {step}: RSS {rss_gb():.1f} GB", flush=True)
+                sys.stdout.flush()
+                if world > 1:
+                    sys.exit(stream.RESTART_EXIT)
+                os.execv(sys.executable, [sys.executable, "-m", "lifemate.train", *sys.argv[1:]])
+    finished = position >= len(order)
+    if finished or saved["step"] != step:
+        saved["step"] = -1
+        save(final=finished)
+    metrics = {"finished": finished, "steps": step, "total_steps": total_steps, "items": position, "of_items": len(order),
+               "tokens": tokens, "skipped": skipped, "processes": world, "samples": n_samples, "conversations": n_main,
+               "side_examples": n_side, "extra": len(extras), "sessions": sessions,
+               "minutes": (time.monotonic() - started) / 60,
+               "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+               "peak_gpu_gb": torch.cuda.max_memory_allocated() / 2**30 if torch.cuda.is_available() else None}
+    if rank == 0:
+        (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
+        print(json.dumps(metrics), flush=True)
+    return metrics
+
+
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="outputs/train")
@@ -165,6 +372,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--lora-r", type=int, default=32)
+    ap.add_argument("--lora-dropout", type=float, default=0.05)
     ap.add_argument("--max-hours", type=float, default=8.0)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--denoise", action="store_true", help="the first turn restates the request before calling tools")
@@ -180,6 +388,9 @@ def main(argv=None) -> dict:
                                                       "plan-only side example (prompts.PLAN_TAG; loss on the note only), "
                                                       "used once per run; the main conversations stay as without it and "
                                                       "test prompts never carry the tag. Same values as --notes")
+    ap.add_argument("--drills", default=None, help="time/number drills (improve_plan.md step 4): a JSONL of packs from "
+                                                   "scripts/drills/make_drills.py, a path or a file name in the package; "
+                                                   "each pack is one side example used once per run (prompts.encode_drill_pack)")
     ap.add_argument("--pairs", default=None, help="preference pairs (probe_pairs.py; a path or auto:NAME): each adds a "
                                                   "contrast at the first token where the gold step and the wrong step part, "
                                                   "inside its own training conversation (contrast.py)")
@@ -189,10 +400,28 @@ def main(argv=None) -> dict:
     ap.add_argument("--no-time-decay", action="store_true", help="decay by steps only, even when --max-hours ends the run first")
     ap.add_argument("--max-rss-gb", type=float, default=9.0, help="replace the process with a fresh one above this much RAM")
     ap.add_argument("--max-restarts", type=int, default=8)
+    ap.add_argument("--init-adapter", default="", help="plan 3: start from this LoRA adapter (a folder or auto:NAME) "
+                    "instead of a fresh one; same rank and target modules")
+    ap.add_argument("--extra", default="", help="plan 3 stream mode: new-data JSONL files, comma-separated (paths or "
+                    "auto:FILENAME). Rows {kind: conv, item, texts}, {kind: drill, pack} or {kind: tools, pack}, each trained once, "
+                    "shuffled with replayed training conversations (lifemate.stream); --epochs is then ignored")
+    ap.add_argument("--replay-share", type=float, default=0.2, help="stream mode: share of the items that replay training data")
+    ap.add_argument("--replay-side", type=float, default=0.15, help="stream mode: share of the replay taken from side examples "
+                    "(--notes-aux plans, --drills)")
+    ap.add_argument("--warmup-frac", type=float, default=0.03, help="stream mode: warmup as a share of all steps")
+    ap.add_argument("--resume", default="", help="stream mode: continue the pass saved in this folder's state.pt (a path, or "
+                    "auto:NAME for an attached kernel's output); out/state.pt, when present, wins")
+    ap.add_argument("--stop-step", type=int, default=0, help="stream mode: end the session after this optimizer step, "
+                    "state saved (checks: same step count on 1 and 2 GPUs, stop and resume)")
     ap.add_argument("--fla", default="", help="speed only: install flash-linear-attention into this folder and train with its "
                                               "linear-attention kernels (same maths; inference processes never load it)")
     args = ap.parse_args(argv)
 
+    rank, world = stream.init_distributed()
+    if world > 1 and not args.extra:
+        raise SystemExit("several processes only train together in stream mode (--extra)")
+    if rank:
+        sys.stdout = open(os.devnull, "w")  # process 0 logs and saves for all
     if args.fla:
         enable_fla(args.fla)
     models.seed_everything(args.seed)
@@ -216,9 +445,12 @@ def main(argv=None) -> dict:
     print("parameters", models.count_parameters(model), flush=True)
     if args.fla:
         print("linear attention kernels:", linear_attention_backend(), flush=True)
-    model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=args.lora_r, lora_dropout=0.05,
+    model = get_peft_model(model, LoraConfig(r=args.lora_r, lora_alpha=args.lora_r, lora_dropout=args.lora_dropout,
                                              target_modules=_TARGETS, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
+    if args.init_adapter:
+        load_init_adapter(model, args.init_adapter, args.lora_r)
+    torch.manual_seed(args.seed + 1009 * rank)  # each process its own dropout
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()
     model.config.use_cache = False
@@ -328,6 +560,22 @@ def main(argv=None) -> dict:
         side_sizes = [e[0].shape[1] for e in encoded[n_main:]]
         print(f"plan side examples: {len(side_sizes)} of {len(aux_notes)} notes, mean {sum(side_sizes) / max(1, len(side_sizes)):.0f} "
               f"tokens, {sum(side_sizes) / max(1, sum(sizes)) * 100:.1f} % of the main tokens per epoch, each used once", flush=True)
+    if args.drills:
+        path = Path(args.drills) if Path(args.drills).exists() else Path(__file__).parent / args.drills
+        packs = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        before = len(encoded)
+        for pack in packs:
+            ids, labels = prompts.encode_drill_pack(pack, tok)
+            if len(ids) <= args.max_seq_len:
+                encoded.append((torch.tensor([ids]), torch.tensor([labels])))
+        drill_sizes = [e[0].shape[1] for e in encoded[before:]]
+        print(f"drill side examples: {len(drill_sizes)} packs of {len(packs)} from {path} "
+              f"({sum(len(p['drills']) for p in packs)} drills), mean {sum(drill_sizes) / max(1, len(drill_sizes)):.0f} tokens, "
+              f"{sum(drill_sizes) / max(1, sum(sizes)) * 100:.1f} % of the main tokens per epoch, each used once", flush=True)
+    if args.extra:
+        return train_stream(args, model, params, optim, scaler, encoded, n_main, catalog, tok, history_ok, holdout, out,
+                            device, dtype, rank, world, len(items), bank=bank if args.synth else None,
+                            noise=noise if args.synth else None)
     side = schedule.side_by_epoch(n_main, len(encoded) - n_main, args.epochs, args.seed + 13)
     per_epoch = n_main + (len(encoded) - n_main) / max(args.epochs, 1e-9)  # what one epoch of progress means, side examples spread
 

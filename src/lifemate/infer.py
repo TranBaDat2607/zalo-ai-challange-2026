@@ -114,7 +114,9 @@ class Generator:
 
     ``ask_bias`` lowers the logit of the first token of ``sys.ask_missing_info`` where a tool name starts. The model asks
     when gold acts about three times as often as the reverse (24 against 7 of 386 validation samples), and the change is
-    deterministic, so greedy decoding stays reproducible.
+    deterministic, so greedy decoding stays reproducible. A negative ``ask_bias`` raises that logit instead (11 Nov: the
+    view-recipe models act where gold asks about 2.5 times as often as the reverse, 15 against 6 of 387 samples); it is
+    checked at every position where a tool name starts, since the greedy token there is then not ``sys``.
     """
 
     def __init__(self, tokenizer, model, max_new_tokens: int, ask_bias: float = 0.0, lookup: int = 0):
@@ -164,11 +166,8 @@ class Generator:
                 cache, fed = out.past_key_values, fed + len(step)
                 logits = out.logits[0, -1]
                 token = int(logits.argmax())
-                if self.ask_bias and token == self.sys_id and generated[-len(self.name_prefix):] == self.name_prefix:
-                    biased = logits.float().clone()
-                    biased[self.sys_id] -= self.ask_bias
-                    token = int(biased.argmax())
-                    self.flips += token != self.sys_id
+                if self.watch(token):
+                    token = self.pick(logits, generated)
                 generated.append(token)
                 if token == self.stop_id:
                     break
@@ -181,12 +180,18 @@ class Generator:
     def pick(self, logits, before: list) -> int:
         """The greedy token for one position, with the ask bias of ``generate``; ``before`` = this turn's tokens so far."""
         token = int(logits.argmax())
-        if self.ask_bias and token == self.sys_id and before[-len(self.name_prefix):] == self.name_prefix:
+        if self.ask_bias and (token == self.sys_id or self.ask_bias < 0) and before[-len(self.name_prefix):] == self.name_prefix:
             biased = logits.float().clone()
             biased[self.sys_id] -= self.ask_bias
-            token = int(biased.argmax())
-            self.flips += token != self.sys_id
+            new = int(biased.argmax())
+            self.flips += new != token
+            token = new
         return token
+
+    def watch(self, token: int) -> bool:
+        """Whether ``pick`` must look at this position: a penalty only matters where greedy picks ``sys``, a boost
+        anywhere (``pick`` itself checks that a tool name starts here)."""
+        return bool(self.ask_bias) and (token == self.sys_id or self.ask_bias < 0)
 
     def generate_lookup(self, ids: list, cache, fed: int, limit: int = 0):
         """``generate`` with prompt-lookup drafts: same greedy tokens, fewer forward passes.
@@ -219,7 +224,7 @@ class Generator:
                 new = []
                 for j in range(len(draft) + 1):
                     token = firsts[j]
-                    if self.ask_bias and token == self.sys_id:
+                    if self.watch(token):
                         token = self.pick(logits[j], generated + new)
                     new.append(token)
                     if token == self.stop_id or j == len(draft) or token != draft[j]:
@@ -488,11 +493,17 @@ def resolve_adapter(spec: str) -> str:
     return found[0]
 
 
-def load_adapted(llm: str, adapter: str = None, weights: str = None):
+def load_adapted(llm: str, adapter: str = None, weights: str = None, edit: str = None):
     """The LLM with one adapter merged in, or with the mean of several (comma-separated), exactly as export_models makes it.
-    ``weights`` (comma-separated, one per adapter, negative allowed) merges their weighted sum instead of the mean."""
+    ``weights`` (comma-separated, one per adapter, negative allowed) merges their weighted sum instead of the mean.
+    ``edit`` (a lifemate.wsp program, JSON) rescales that change per module group before it is merged."""
     from . import models
     paths = [a for a in (adapter or "").split(",") if a]
+    if edit and edit.strip().lower() != "none":
+        from .export_models import parse_weights
+        from .wsp import load_edited
+        tokenizer, model = models.load_llm(llm)
+        return tokenizer, load_edited(model, paths, parse_weights(weights, len(paths)) if weights else None, edit)
     if len(paths) <= 1 and not weights:
         return models.load_llm(llm, paths[0] if paths else None)
     from .export_models import merge_mean, parse_weights
@@ -516,10 +527,15 @@ def worker(args) -> None:
         items = items[: args.limit]
     items = items[args.shard::args.shards]
 
-    tokenizer, model = load_adapted(args.llm, args.adapter, args.adapter_weights)
+    tokenizer, model = load_adapted(args.llm, args.adapter, args.adapter_weights, args.edit)
     model.eval()
     print("llm parameters", models.count_parameters(model), flush=True)
     gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias, lookup=args.lookup)
+    if args.vote:  # improve_plan.md step 3: the soup and each of its two adapters vote on every call
+        from .vote import DeltaSwitch, VotingGenerator
+        switch = DeltaSwitch(model, args.adapter.split(","))
+        print("vote: soup + 2 adapters, hook parameters", switch.parameters, flush=True)
+        gen = VotingGenerator(gen, switch, catalog)
     transcripts = None if args.transcripts == "gold" else load_transcripts(args.transcripts, {i["audio"] for i in items})
     fold_of, backend, loaded = {}, None, None
     if args.relisten_asr:  # method A's second pass; with '{fold}', each sample uses the fold model that never saw it
@@ -552,6 +568,8 @@ def worker(args) -> None:
             row = {"id": item["id"], "seconds": round(time.monotonic() - start, 2), **stats, "request": texts[item["audio"]]}
             if gen.lookup:  # cumulative counts; a sample's own are the difference from the row before
                 row["lookup"] = dict(gen.lookup_stats)
+            if args.vote:
+                row["vote_trace"], gen.trace = gen.trace, []
             if "label" in item:
                 row["gold"] = item["label"]["tool_calls"]
                 row["pred"] = calls
@@ -580,11 +598,17 @@ def merge(args) -> dict:
     (out / "submission.jsonl").write_text("\n".join(kept) + "\n", encoding="utf-8")
     seconds = sorted(r["seconds"] for r in rows)
     metrics = {"split": args.split, "samples": len(rows), "llm": args.llm, "adapter": args.adapter,
-               "transcripts": args.transcripts, "seconds_mean": sum(seconds) / max(len(seconds), 1),
+               "transcripts": args.transcripts, "edit": getattr(args, "edit", None), "seconds_mean": sum(seconds) / max(len(seconds), 1),
                "seconds_max": seconds[-1] if seconds else None, "over_30s": sum(s > 30 for s in seconds),
                "stops": {s: sum(r["stop"] == s for r in rows) for s in {r["stop"] for r in rows}},
                "broaden_search": getattr(args, "broaden_search", False), "ask_bias": getattr(args, "ask_bias", 0.0),
                "broadened": sum(r.get("broadened", 0) for r in rows), "ask_flips": sum(r.get("ask_flips", 0) for r in rows)}
+    traces = [r["vote_trace"] for r in rows if "vote_trace" in r]
+    if traces:
+        turns = [t for trace in traces for t in trace]
+        metrics["votes"] = {"turns": len(turns), "all_agree": sum(len({json.dumps(k) for k in t["keys"]}) == 1 for t in turns),
+                            "soup_outvoted": sum(t["keys"][t["chosen"]] != t["keys"][0] for t in turns),
+                            "samples_outvoted": sum(any(t["keys"][t["chosen"]] != t["keys"][0] for t in trace) for trace in traces)}
     if rows and "score" in rows[0]:
         metrics["score"] = 100 * sum(r["score"] for r in rows) / len(rows)
         metrics["hash_ok_pct"] = 100 * sum(r["hash_ok"] for r in rows) / len(rows)
@@ -603,6 +627,7 @@ def main(argv=None) -> None:
     ap.add_argument("--adapter-weights", default=None,
                     help="one weight per --adapter, comma-separated (fractions allowed, negative too): merge the weighted "
                          "sum of the deltas instead of their mean")
+    ap.add_argument("--edit", default=None, help="weight-space edit of the adapter change (lifemate.wsp program, JSON)")
     ap.add_argument("--transcripts", default="gold", help="'gold' (train only), a JSON file {audio: text} or a folder of them")
     ap.add_argument("--ids-file", default=None, help="JSON list of sample ids to keep")
     ap.add_argument("--limit", type=int, default=0)
@@ -615,6 +640,7 @@ def main(argv=None) -> None:
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
     ap.add_argument("--lookup", type=int, default=0, help="speed only: prompt-lookup drafts of up to N tokens, checked in one pass (0 = off)")
+    ap.add_argument("--vote", action="store_true", help="step 3: --adapter a,b; the soup and a and b alone vote on every call")
     ap.add_argument("--relisten-asr", default="", help="method A pass 2: Whisper adapter ('{fold}' = the sample's fold model)")
     ap.add_argument("--asr-model", default="vinai/PhoWhisper-medium")
     ap.add_argument("--relisten-folds", type=int, default=3)

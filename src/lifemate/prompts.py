@@ -338,3 +338,52 @@ def _encode_plan_once(item: dict, transcripts: dict, catalog: dict, tok, note: s
     ids += think
     labels += [-100] * cut + list(think[cut:])
     return ids, labels
+
+
+# Time and number drills (improve_plan.md step 4): short generated exercises as a training-only side task. A pack of
+# drills shares one context time; each drill is a user turn (optional data as a tool returned it, the spoken fragment,
+# drills.DRILL_TAG naming the arguments) and an assistant turn with the values as compact JSON. Test prompts never
+# carry the tag. The system turn holds the same context lines as a real prompt (time, weekday, the next two weeks).
+DATA_PREFIX = "Dữ liệu: "
+
+
+def drill_turns(pack: dict) -> list:
+    """(user text, answer text) of every drill of a pack."""
+    from .drills import DRILL_TAG, answer_text
+    out = []
+    for d in pack["drills"]:
+        user = (DATA_PREFIX + dumps(d["data"]) + "\n" if d.get("data") else "") + d["text"]
+        out.append((user + DRILL_TAG.format(params=", ".join(d["target"])), answer_text(d["target"])))
+    return out
+
+
+def encode_drill_pack(pack: dict, tok) -> tuple:
+    """(ids, labels) of one pack: loss on each answer and its end of turn only."""
+    now = pack["now"]
+    system = "\n".join([SYSTEM, "", "Bối cảnh:", f"- Bây giờ: {now} ({_WEEKDAYS[datetime.fromisoformat(now).weekday()]})",
+                        f"- Các ngày tới: {calendar_hint(now)}"])
+    ids = list(tok(turn("system", system)))
+    labels = [-100] * len(ids)
+    for user, answer in drill_turns(pack):
+        prompt = list(tok(turn("user", user) + GEN_PREFIX))
+        target = list(tok(answer + END))
+        ids += prompt + target
+        labels += [-100] * len(prompt) + target
+    return ids, labels
+
+
+# Tool-choice drills (improvment_plan3.md T3): one installed-apps context as a real prompt shows it, then several
+# requests, each answered with the name of the first tool to call ("none" when no installed app can serve it).
+TOOL_TAG = "\n[Bài tập: chỉ ghi tên tool đầu tiên cần gọi]"
+
+
+def encode_tool_pack(pack: dict, catalog: dict, tok) -> tuple:
+    """(ids, labels) of one tool-choice pack: loss on each answer and its end of turn only."""
+    ids = list(tok(turn("system", system_text({"context": pack["context"]}, catalog))))
+    labels = [-100] * len(ids)
+    for d in pack["drills"]:
+        prompt = list(tok(turn("user", d["text"] + TOOL_TAG) + GEN_PREFIX))
+        target = list(tok(dumps({"tool": d["tool"]}) + END))
+        ids += prompt + target
+        labels += [-100] * len(prompt) + target
+    return ids, labels

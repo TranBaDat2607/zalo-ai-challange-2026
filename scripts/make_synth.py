@@ -9,6 +9,7 @@ train: read what an ID needs, keep search queries short, pass no optional filter
 """
 import argparse
 import json
+import os
 import random
 import sys
 from datetime import datetime, timedelta
@@ -16,7 +17,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
-sys.path.insert(0, str(REPO / "train+public_test" / "public_test"))
+PUBLIC = Path(os.environ.get("LIFEMATE_DATA", REPO / "train+public_test")) / "public_test"  # the data root, nested or not
+sys.path.insert(0, str(PUBLIC))
 
 from lifemate.asr_eval import spell_number  # noqa: E402
 from zaic_tools.executor import Simulator  # noqa: E402
@@ -727,7 +729,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--out", default=str(REPO / "src" / "lifemate" / "synth_samples.jsonl"))
     args = ap.parse_args()
-    catalog = catalog_tools(json.loads((REPO / "train+public_test" / "public_test" / "public_test_tools_catalog.json").read_text(encoding="utf-8")))
+    catalog = catalog_tools(json.loads((PUBLIC / "public_test_tools_catalog.json").read_text(encoding="utf-8")))
     rng = random.Random(args.seed)
     rows, failures = [], {}
     for scenario in SCENARIOS:
