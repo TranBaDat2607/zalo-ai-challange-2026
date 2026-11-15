@@ -1,8 +1,0 @@
-ID: q_06dfe652d857 | BIZ: dev_003 | HANDLER: h_profit | TYPE: number | ANS: -38326476
-  Reason: Negative number without difference keyword
-  Q: Lãi ròng của quán trong 10/2025 là bao nhiêu?
-
-ID: q_ce8675d1ef06 | BIZ: dev_003 | HANDLER: h_purchase | TYPE: number | ANS: -34
-  Reason: Negative number without difference keyword
-  Q: Chênh lệch nhập trừ bán Bánh tiramisu T10/2025 là bao nhiêu cái?
-

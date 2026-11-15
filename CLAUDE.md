@@ -85,7 +85,10 @@ audio ─► PhoWhisper-medium + LoRA (asr.py) ─► transcript / readings view
 
 - `log.md` is the experiment log: every run gets a section (design, decision rule fixed before the run, kernel name,
   result, KEEP/DROP). Append; do not rewrite earlier entries except to point to later results.
-  `ASR_IMPROVEMENT_PLAN.md` is the plan for the speech/view work.
+  `ASR_IMPROVEMENT_PLAN.md` is the plan for the speech/view work. `log.md`, the plan files (`improve*_plan*.md`,
+  `plan3_final.md`, `METHODOLOGY_REVIEW.md`), `eda.md`, `research_report.md` and `submissions.md` are kept on the
+  local machine only (gitignored, removed from the repo on 16 Nov); `.cache/`, `output/` and `figures/` are
+  derived and ignored too.
 - The kaggle-grandmaster ledger in `.kaggle-gm/` records experiments and public scores
   (`PYTHONPATH=$KGKIT_HOME python -m kgkit ledger ...`); its `compare` needs scipy, which this env lacks.
 - Competition data must not be published (the repo is private; Kaggle-style rules forbid sharing the data).
