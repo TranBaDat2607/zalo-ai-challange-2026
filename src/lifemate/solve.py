@@ -62,6 +62,9 @@ def main(argv=None) -> None:
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
     ap.add_argument("--lookup", type=int, default=0, help="speed only: prompt-lookup drafts of up to N tokens (0 = off; see infer.Generator)")
+    ap.add_argument("--asr-device", default=None,
+                    help="Kaggle T4 check only: put the speech models on another GPU (e.g. cuda:1), since a 15 GB T4 cannot "
+                         "hold both models; the package runs both on its one A30 (24 GB)")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--shard", type=int, default=0, help="with --shards: run every n-th sample from this one (one process per GPU)")
     ap.add_argument("--shards", type=int, default=1)
@@ -93,7 +96,7 @@ def main(argv=None) -> None:
     items = items[args.shard::args.shards]
 
     if args.view_adapters:
-        readers = [asr.WhisperReadings(args.asr, args.view_adapters)]
+        readers = [asr.WhisperReadings(args.asr, args.view_adapters, device=args.asr_device)]
     else:  # without the view, differing readings of several --asr models are joined by ' | '
         readers = [asr.load(p) for p in args.asr.split(",")]
     tokenizer, model = models.load_llm(args.llm)
@@ -114,6 +117,9 @@ def main(argv=None) -> None:
             start = time.monotonic()
             env, stats, error = None, {}, None
             gen.stop_at, cut_before = start + args.hard_s, gen.cut
+            if torch.cuda.is_available():
+                for d in range(torch.cuda.device_count()):
+                    torch.cuda.reset_peak_memory_stats(d)
             try:  # one failing sample must not cost the lines of the others
                 env = tool_env(split, item["id"], root=root)  # exactly one per sample
                 audio = [t["audio"] for t in item["history"] if t["role"] == "user" and t.get("audio")] + [item["audio"]]
@@ -137,7 +143,11 @@ def main(argv=None) -> None:
             seconds = time.monotonic() - start
             total_s, slowest = total_s + seconds, max(slowest, seconds)
             flog.write(json.dumps({"id": item["id"], "seconds": round(seconds, 2), "steps": stats.get("steps"), "stop": stats.get("stop"),
-                                   "broadened": stats.get("broadened"), "ask_flips": stats.get("ask_flips"), "hard_stop": gen.cut - cut_before, "error": error}, ensure_ascii=False) + "\n")
+                                   "broadened": stats.get("broadened"), "ask_flips": stats.get("ask_flips"), "hard_stop": gen.cut - cut_before, "error": error,
+                                   "gpu_peak_gb": round(sum(torch.cuda.max_memory_allocated(d) for d in range(torch.cuda.device_count())) / 2**30, 2)
+                                   if torch.cuda.is_available() else None,
+                                   "gpu_reserved_gb": round(sum(torch.cuda.max_memory_reserved(d) for d in range(torch.cuda.device_count())) / 2**30, 2)
+                                   if torch.cuda.is_available() else None}, ensure_ascii=False) + "\n")
             flog.flush()
             print(f"{n + 1}/{len(items)} {item['id']} {seconds:.1f}s steps={stats.get('steps')} {stats.get('stop')}{' ' + error if error else ''}", flush=True)
     print(f"mean {total_s / max(len(items), 1):.1f} s, slowest {slowest:.1f} s", flush=True)

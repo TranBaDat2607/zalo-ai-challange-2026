@@ -1,4 +1,4 @@
-/# LifeMate plan 3: thêm dữ liệu mới là cải tiến duy nhất (Thứ Năm 12/11 18:00 → Thứ Hai 16/11 16:00, GMT+7)
+# LifeMate plan 3: thêm dữ liệu mới là cải tiến duy nhất (Thứ Năm 12/11 18:00 → Thứ Hai 16/11 16:00, GMT+7)
 
 Plan này thay phần lịch thứ Bảy-Chủ nhật của `improvment_plan2.md` (các mục N, DN, C2, H không chạy nữa). Hai việc
 đang chạy tối nay vẫn giữ và là đầu vào của plan này: sàng lọc bài tập số fold 0 (`datne11/lifemate-drills-fold0`,

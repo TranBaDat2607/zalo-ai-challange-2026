@@ -4560,3 +4560,316 @@ from a departure read leaves out the time read and spells the stop out. STYLE: c
 "Huế", "Vinh" are in the lower-case word list and have no capitalised neighbour), one missing helper verb. Full-file
 notes from the reviewer (not fixed, kernels already running): "coi" opens 27 % of rows (train 6.7 %); "công thức X"
 requests split 14 search-only / 5 with recipes.get. Kernels continue.
+
+## 14 Nov ~07:00 — Final package: hedge check of 0019's package on Kaggle while K1/K2 run (goal "file nộp cuối cùng")
+Why now: the decision rule (K2 only if K1 passes all five and K2 public >= 70.22) most likely keeps 0019, and the
+package check takes ~1.5 h; running it now for 0019 costs only acc3 quota (fresh 30 h at 07:00). If K2 wins, the same
+plan runs again with K2's adapters.
+- 0019's LLM adapters (`thangnd11/lifemate-view-full-r2` v2026/v2027, 243.8 MB each) downloaded and uploaded to acc3 as
+  `chmchm1201/lifemate-view19-adapters`; the five speech adapters are in `chmchm1201/lifemate-asr-avg5-full`; code to
+  acc3 (161 tests pass). Inference code since 0019's build (fab77e2): only off-by-default additions (negative ask bias,
+  vote, edit, beams), so the defaults behave as in 0019's run.
+- Kernel `chmchm1201/lifemate-pkg-0019`, plan `scripts/plans/pkg_0019.json`: GPU0 `export_models --llm-adapter
+  v2026,v2027 (mean) --asr-view-adapters exp7+m10+b+s2027+s2028` (the view's training order), then `solve` = the
+  package path (answer-time readings, `--denoise --lookup 10`, package budgets 27 s / 28.5 s), 2 shards; library pins
+  of `docker/requirements.txt` for transformers/peft/accelerate (Kaggle's torch 2.11.0 cu130 kept: same torch version,
+  and swapping in cu128 would break the image's torchvision).
+- Proof checks, fixed before the run: both shards exit 0; `parameters.json` total <= 6B; per-request seconds max <= 30
+  on a T4 (the A30 is faster); 634 rows, unique ids, keys id/tool_calls/state_hash, no malformed call. Agreement with
+  0019's leaderboard file is reported, not gated: the package hears at answer time and the view from fresh readings
+  equalled the saved one on 87 % of public requests (view-bench4), so some answers must differ. The match gate for
+  Docker is the local offline run: its lines must equal this Kaggle run's lines on the same samples.
+- 07:30 first log of `pkg-0019` (two shards, both models on one T4 each): export OK, **5.143B parameters in total**
+  (limit 6B); 2 of the first ~20 requests failed with CUDA out of memory. Not a package bug: the LLM (8.4 GB fp16)
+  plus the speech side (averaged Whisper + adapter-switching copy, ~4.8 GB) fill a 15 GB T4; the scoring A30 has 24 GB.
+  So the T4 run cannot be the reference file. Change (inference plumbing only, off by default, 161 tests pass):
+  `solve.py --asr-device` puts the speech models on a second GPU (Kaggle check only; the package keeps one device),
+  and `timing.jsonl` records each request's peak GPU memory (allocated and reserved, summed over GPUs = what one A30
+  would hold). Clean check `chmchm1201/lifemate-pkg-0019b` (plan `pkg_0019b.json`: export, then one `solve` process,
+  LLM on cuda:0, speech on cuda:1) RUNNING 07:24. Extra proof check: max reserved peak + 1 GB margin <= 24 GB.
+  `pkg-0019` keeps running for timing with both models on one GPU (rows hit by OOM excluded).
+- `pkg-0019` COMPLETE ~07:50 (export 5.2 min, solve 44.7 / 44.8 min, all exit 0; `outputs/pkg-0019`, JSON/logs only):
+  parameters LLM 4.206B (text only) + speech 0.937B (base + five adapters) = **5.143B** (<= 6B; LLM <= 5B). 48 of 634
+  requests hit CUDA OOM (the T4 limit above). The other 586, both models on one T4: mean 8.58 s, p95 13.14, **max
+  19.10 s**, 0 over 30 s, 0 hard stops.
+  Against 0019's leaderboard file on those 586: identical calls 556 (94.9 %), same final state 572 (97.6 %); the rest
+  is the answer-time hearing (fresh readings vs saved ones), as expected.
+- **`pkg-0019b` COMPLETE ~08:55 (export 3.6 min, one solve 95.6 min, exit 0; `outputs/pkg-0019b`)**, proof checks:
+  0 errors on 634 requests; versions torch 2.11.0 (cu130 on Kaggle), transformers 5.22.1, peft 0.21.2, accelerate
+  1.15.0, numpy 2.1.3, soundfile 0.14.0 (= the image's pins except the CUDA build); seconds per request (T4, speech
+  on the second GPU) mean 8.94, p95 13.59, **max 18.98, 0 over 30 s, 0 hard stops**; peak GPU memory summed over both
+  GPUs (= one A30) median 13.55 GB allocated / 15.97 reserved, **max 16.33 / 17.14 GB** -> 17.14 + 1 <= 24 PASS;
+  file: 634 rows in public_test order, unique ids, keys id/tool_calls/state_hash, 0 malformed calls; vs 0019's
+  leaderboard file identical calls 604/634, same final state 620/634 (97.8 %). **0019's package passes every check on
+  Kaggle.** `outputs/pkg-0019b/e2e/submission.jsonl` is the reference for the local Docker run.
+
+### 14 Nov ~09:25 — 0019 package: models downloaded, Docker image building (before K1/K2 decide)
+- `outputs/pkg-0019b/models` (10 GB, 39 files) downloaded; all 37 files of its `sha256.json` match. Installed in
+  `models/` as hard links (the 3 Nov rehearsal models moved to `outputs/old-models-rehearsal/`); `package_data/readings/`
+  = the six transcript sets 0019 was trained and checked with (`outputs/readings`). `sg docker -c "docker build -f
+  docker/Dockerfile -t lifemate:final ."` started. If K2 is chosen later, only `models/llm` changes and the image is
+  rebuilt the same way.
+- Proof checks for the local run (no GPU here; GPU time and memory were proven on Kaggle above), fixed now: build exit
+  0; inside `--network none` the pinned versions load and the models load from `/code/models` only; parameter count
+  printed by solve.py = 5.143B; CPU run (`LIFEMATE_CPU_DTYPE=bfloat16`, CPU budgets raised, `--limit`) on the first
+  public samples: each line must equal `outputs/pkg-0019b/e2e/submission.jsonl` (tool calls and state hash; a
+  mismatch is checked for a bf16-vs-fp16 near-tie before anything else); 2 train samples: valid lines, scored
+  against gold. Then `predict.sh`'s own path (default command) once with `--network none` on a one-sample split, to
+  prove the default command writes `/result/submission.jsonl`.
+
+## 14 Nov ~09:40 — K1 result: FAILS rules 1 and 2 -> decision: 0019 is the final model
+`datne11/lifemate-p3-k1` COMPLETE ~09:30 (m1/m2 346/346 steps each, 553 T10 extra rows, 0 skipped, peak 13.0 GB;
+infer 386/386, exit 0; `outputs/p3-k1`). Paired bootstrap (`compare_runs.py`), K1 = `pilot_eval` soup of m1+m2:
+
+| | all | random 202 | held-out apps 184 | asks | repairs |
+|---|---|---|---|---|---|
+| K1 (T10) | 70.05 | 73.37 | 66.40 | 45 (+1 repeat) | 6 |
+| pilot B | 72.36 | 73.98 | 70.57 | 47 | 4 |
+| 0012 | 71.57 | 76.97 | 65.63 | 44 | 7 |
+
+K1 - B = -2.31 [-4.82, +0.17] (16 better / 33 worse); held-out apps -4.17 [-8.12, -0.38]; random -0.61. K1 - 0012 =
+-1.52 [-4.23, +1.15]. Time mean 9.50 s, max 21.3 s.
+Rules fixed before the run: (1) overall >= 71.36: **FAIL** (70.05); (2) held-out half >= 68.57: **FAIL** (66.40);
+(3) random half >= 72.98: pass (73.37); (4) asks 47 +- 10: pass (45); (5) repairs/unparsable <= B + 2 = 6: pass (6, 0
+unparsable). **K1 fails -> K2 cannot be chosen whatever its public score; 0019 (`thangnd11/lifemate-view-full-r2`
+v2026/v2027, public 69.72) is the final model.** The same pattern as pilot A: new generated data costs the held-out
+apps what replay alone gains (A - B held-out -5.59, K1 - B -4.17), now with names masked and hearing simulated, so the
+cause is the data itself, not F1/F4. Ledger: phase "final package (14 Nov)", `0025_p3-pilot-b` (inconclusive),
+`0026_p3-k1-t10` (discard), `0019_view-full2` tagged final-model.
+K2 keeps running on acc6 (it cannot change the decision); its public file will still be merged and checked when it
+ends, as the goal asks, but an upload of it cannot change anything.
+Docker: `lifemate:final` built (exit 0) with 0019's models (see the 09:25 entry). Next: the offline local run.
+- 09:45 image check, `docker run --network none lifemate:final`: torch 2.11.0+cu128 (CUDA 12.8), transformers 5.22.1,
+  peft 0.21.2, accelerate 1.15.0, numpy 2.1.3, soundfile 0.14.0; `/code/models` = asr_base, asr_view, llm,
+  parameters.json (5,142,624,256), sha256.json; a request to huggingface.co fails (URLError): no network.
+- First CPU run (bf16, `--memory 13g`) killed by the memory limit while loading the LLM (exit 137: the fp16 -> bf16
+  conversion holds a second copy). Retried with `LIFEMATE_CPU_DTYPE=float16` (no conversion, and the same dtype as the
+  GPU run), `--memory 13500m --memory-swap 14500m`.
+- `docker/README.md` filled in: measured time (Kaggle T4, package path, 634 public samples), parameters per part,
+  final training flags, export command, file list; Data section rewritten: notes_v2 written by Gemini 3.8 Flash (side
+  task in the final model), synth_samples written by code (with Claude Code as coding assistant), B's synthetic
+  speech (VieNeu-TTS), the Gemini-written T10 and T2a-T9 sets tried and dropped (not in the final model), and the
+  test-side inputs used in development (public tools catalog, public leaderboard scores for model choice).
+- **Offline CPU run vs Kaggle (10:19):** `--network none`, float16 on CPU, `--limit 2`: public_0002 (876 s on CPU)
+  and public_0003 (1,357 s): **tool calls and state hash identical to `outputs/pkg-0019b/e2e/submission.jsonl`** for
+  both; solve printed 5.143B parameters and the pinned versions; 0 errors. CPU seconds say nothing about the A30.
+- **Default command (10:23):** `docker run --rm --network none ... lifemate:final` (no command given, so
+  `predict.sh`) on a one-sample copy of public_test mounted as the parent folder: exit 0, wrote
+  `/result/submission.jsonl` and `timing.jsonl` (valid line); on CPU the speech step alone took 86 s, so the 27 s
+  budget left no LLM step (expected on CPU; on the T4 the whole request takes <= 19 s).
+- **Train samples (10:57):** train_0001 (5 calls) and train_0002 (1 call), CPU float16, offline: both score 1.0 against
+  gold (state hash equal). Train was seen in training, so this only shows the train-layout path works.
+- **Final image and archive (11:17):** rebuilt with the filled-in README (`grep -c FILLED` = 0 inside the image;
+  parameters.json 5,142,624,256; LLM weights sha256 `aeafa027…` = `models/sha256.json`); image `f1d1680e5325`
+  (13.8 GB content). `docker save lifemate:final | pigz > lifemate_final.tar.gz`: **13,759,149,752 bytes, sha256
+  `37c43451262c2d17f0676f3f1f73fd7678d848ec082ef0c28976d2f1a0eb74f8`**, repo root (gitignored). Last check running:
+  `pigz -t`, `docker rmi` + `docker load -i lifemate_final.tar.gz`, then public_0002 offline from the loaded image
+  against the Kaggle reference line.
+- **Reload check (11:44):** `pigz -t` OK; `docker rmi lifemate:final`, `docker load -i lifemate_final.tar.gz` -> image
+  `f1d1680e5325` (the same ID); public_0002 from the loaded image, offline: tool calls and state hash equal to the
+  Kaggle reference. 
+
+### Final package — summary (14 Nov 11:45)
+- Model: **0019** (`thangnd11/lifemate-view-full-r2` v2026/v2027 soup + five-adapter readings view), public 69.72;
+  chosen because K1 failed rules 1-2 (entry 09:40).
+- **`lifemate_final.tar.gz`** (repo root, 13.76 GB, sha256 `37c43451…74f8`): `docker load -i lifemate_final.tar.gz`
+  gives `lifemate:final`; default command `predict.sh`; offline (no network needed or reachable).
+- Proven: 5,142,624,256 parameters (LLM 4,205,751,296 < 5B); all 634 public requests through the package path on a T4:
+  0 errors, max 18.98 s (<= 30 s), peak memory 17.1 GB (< A30's 24 GB); Docker CPU runs equal the Kaggle package run
+  on 3 public samples (before and after save/load) and score 1.0 on 2 train samples; README filled in and Data section
+  made honest.
+- Public files (`outputs/final/`, gitignored): `submission_public_0019_leaderboard.jsonl` = the file that scored 69.72
+  (saved readings); `submission_public_0019_package.jsonl` = what the Docker image itself produces on public (fresh
+  readings; same final state on 620/634). Nothing new needs uploading.
+- Open: K2 (`thangnd11/lifemate-p3-k2`) still running; its public file is merged and checked when it ends, for the
+  record only (it cannot be chosen).
+
+## 14 Nov ~12:20 — K2 finished; public file checked (for the record; it cannot be chosen)
+`thangnd11/lifemate-p3-k2` COMPLETE ~12:15: k2026 and k2027 718/718 steps each (1,149 T10 rows, 0 skipped, ~320 min),
+public infer both shards exit 0 (30.1 / 30.6 min), mean 5.65 s, max 12.27 s, 2 repairs. Merged in public_test order:
+**`outputs/p3-k2/submission_public_k2.jsonl`**: 634 rows, unique ids, keys id/tool_calls/state_hash, 0 malformed calls.
+Against 0019's file: identical calls 409/634, same final state 552/634; ends act 515 / ask 84 / empty 35 (0019: 493 /
+101 / 40), so K2 asks less. By the rule fixed before the run, K1's failure already decides: 0019 stays whatever K2 scores
+on public; an upload of K2 would only be for information. Ledger unchanged (0026 discard covers T10).
+**Goal complete: final = 0019, `lifemate_final.tar.gz` built and checked offline (entries 07:00-11:45).**
+
+## 14 Nov ~12:45 — K2 public score: 70.62 (user upload) -> 0019 stays (rule fixed before the run)
+- `submission_public_k2.jsonl` scored **70.62** on public (0019: 69.72): +0.90, above the 70.22 bar, but the rule needs
+  K1 to pass too, and K1 failed rules 1-2. Decision unchanged: **0019 is the final model**.
+- Where K2 changes answers (public, by the apps either file calls): 291 requests use one of the 11 apps train lacks
+  (the T10 apps: parking, train_bus_tickets, recipes, event_tickets, ecommerce, public_transit, stocks, grocery,
+  pantry, translator, habit_tracker): calls changed on 139, final state on 54; 293 requests on train apps: calls changed
+  86, final state 28; 50 no-call requests unchanged. So the public gain most likely comes from the T10 apps.
+- Noise: two files differing in final state on 82 requests and in calls on 225: the paired SE of the score difference
+  is about 1.0-1.5 points (upper bound 1.5 if every state change flipped right/wrong), so +0.90 is not distinguishable
+  from 0. Against it, K1's harm on apps the model never saw (-4.17, CI excludes 0), and pilot B showed replay alone gives
+  ~+0.8, so part of K2's gain may be its extra replay steps rather than T10.
+- What would change the call: proof that private_test uses the same apps as public_test (then T10's apps are covered
+  and K1's unseen-app harm matters less). Nothing in description.md or the data README says which apps private has
+  (each split has its own catalog and zaic_tools).
+- Ledger `0027_p3-k2-t10` (LB-only 70.62, inconclusive).
+
+## 14 Nov ~13:30 — User: "liều" final round on ALL generated data + ASR with external data (user's go, 14 Nov ~13:20)
+The user's call after K2's 70.62: bet that private_test uses public's apps; fit all generated data; time and file-to-file
+differences no longer matter, only GPU capacity. Three parallel tracks:
+1. **LLM `p3all`**: K2's recipe (continue 0019's view copies, view transcripts, replay 0.6 / side 0.15, lr 1e-4, mask
+   names 0.3, notes side task) with **all 7,805 generated rows** (data v4 full T2a-T9 6,656 rows / 10.59 M tokens +
+   T10 1,149). Expected ~31 M tokens with replay = ~35.5 h on one T4 (K1/K2 measured 14,600 tokens/min), so each copy
+   runs DDP on both T4s (~21 h), two 11 h sessions resumed from `state.pt`. Copies: `vhiminh/lifemate-p3all-a`
+   (acc8, from v2026, seed 2026) and `chngque/lifemate-p3all-b` (acc9, from v2027, seed 2027); plans
+   `p3all_a202{6,7}_s{1,2}.json`. Then soup of the two on public (0019's settings).
+   **Rule fixed now:** the p3all soup replaces K2 only if its public score >= 71.12 (K2 70.62 + 0.5); else K2 ships.
+2. **K2 Docker fallback** (acc3): K2's adapters (`outputs/p3-k2/k202{6,7}/adapter`) exported and checked on Kaggle
+   exactly as `pkg-0019b`, so a K2 image exists whatever happens to track 1. (Supersedes the 12:45 "0019 stays": the
+   user now ships by public score; 0019's image stays on disk as the safe fallback.)
+3. **ASR with external Vietnamese speech** (acc2): design and proof rule in its own entry.
+
+### 14 Nov ~13:45 — Track 3: ASR with external speech (FOSD), design and rule fixed before training
+- Data: FPT Open Speech Dataset (FOSD; CC BY 4.0; FPT 2018; Hugging Face mirror `doof-ferb/fpt_fosd`, 100 h, 25.9k
+  clips, short everyday requests and questions). Allowed by the rules (public data released before 26 Oct 2026, licence
+  allows it; used in development only). `lifemate/ext_speech.py` (new) samples 6,000 clips of 1-15 s (seed 2026),
+  16 kHz WAV, `synth_manifest_ext.json` with fold 99 (never held out, never evaluated), so `asr_train --synth` mixes
+  them like B's synthetic clips (~1:1 with the 5,036 real clips). Risk stated now: FOSD text is lower case, no
+  punctuation, numbers in words; only the first letter is capitalised and a full stop added. Prep kernels (CPU, no GPU
+  quota): `dangvudinh/lifemate-ext-fosd` (acc2), `chmchm1201/lifemate-ext-fosd` (acc3).
+- Training: exp7's recipe (PhoWhisper-medium, LoRA r32, 5 epochs, exp7's folds `--fold-seed 2026`) + the FOSD clips.
+  acc2 `asr_ext_a.json`: fold 0 (proof) and the all-data model, seed 2026; acc3 `asr_ext_b.json`: all-data seeds 2027
+  and 2028. These replace exp7, s2027, s2028 (view slots 0, 3, 4, the same recipe and seeds) if the rule passes.
+- **Rule (B's rule, fixed now):** `asr_compare` of the fold-0 held-out transcripts, ext (e2026 fold 0) against exp7's
+  fold-0 OOF (`medium_train.json` on the same clips): keep only if latest-request WER falls with the 95 % interval below
+  0, or `critical_ok` rises >= 2 points; and names do not fall by more than 1.5 points (the casing risk). If it fails,
+  the ASR track stops. If it passes: a public run of the chosen LLM through `solve.py` (answer-time readings) with the
+  new adapters, uploaded by the user; the public score decides.
+- p3all-a first log (acc8): view braces in 1,244/5,036 clips; extra rows 7,805 (conv 7,309, tools 496); stream 19,513
+  items (extra 7,805, replay main 9,952, side 1,756) = **4,879 steps** on 2 processes; peak 12.56 GB; 0.315 min/step
+  (40 steps in 12.6 min) -> **~25.6 h**, so three sessions (11 + 11 + ~4 h) instead of two; expected end ~15:30-16:00
+  on 15 Nov, public file ~17:00, still a day before the Docker deadline. Session 3 is pushed when session 2 ends.
+- 14:25 FOSD prep done (both accounts, CPU): 6,000 clips, 6.96 h (train audio ~7 h, so ~1:1 as planned). 14:29
+  `dangvudinh/lifemate-asr-ext-a` (fold 0 + full, seed 2026) and `chmchm1201/lifemate-asr-ext-b` (full 2027, 2028)
+  RUNNING (`--hours 5.5`, deadline 5.2, max-hours 4.5 per model); expected end ~19:00.
+
+## 14 Nov ~14:35 — Goal (user): final model = p3all LLM + FOSD ASR; deliver its public file and its Docker image
+User's decision: the final model combines the p3all soup (a2026 + a2027) with the new speech set in view order
+e2026 + asr_m10 + b + e2027 + e2028 (FOSD adapters replace exp7, s2027, s2028). The fold-0 ASR rule (13:45 entry) is
+now reported only, no longer a gate; the 13:30 rule "p3all >= 71.12 else K2" is replaced by the user judging the
+combined model's public file. Fallback: if the combined model cannot be finished by 12:00 on 16 Nov, K2's image
+(`pkg-k2-r3`) is built and shipped. Proof checks per step as in the goal text (package run: <= 6B, 0 errors, <= 30 s,
+peak + 1 GB <= 24 GB, file format; Docker: CPU lines equal the Kaggle package lines, default command, save/load).
+- **K2 fallback package `chmchm1201/lifemate-pkg-k2-r3` COMPLETE ~15:00** (export 3.8 min, solve 93.0 min, exit 0;
+  `outputs/pkg-k2-r3`, JSON/logs only): 5,142,624,256 parameters; 634/634, 0 errors; mean 8.69 s, p95 13.43, max
+  18.94 s, 0 over 30 s, 0 hard stops; peak reserved 17.14 GB (+1 <= 24 PASS); file `package_public_k2.jsonl` OK
+  (634 rows, ids unique, keys, 0 malformed); vs K2's leaderboard file (70.62): identical calls 612/634, same final
+  state 627/634. Models stay on Kaggle; downloaded and built only if the fallback is needed.
+- **ASR fold-0 result (`dangvudinh/lifemate-asr-ext-a`, COMPLETE ~17:25; fold 0 153 min, full 179 min, exit 0; 6,000
+  FOSD clips added to 3,295 / 5,036 real ones):** fold-0 eval WER by epoch 38.86 -> 9.27 (exp7's fold 0 ended at 8.5-8.8).
+  `asr_compare medium_train.json (exp7) vs e2026 oof_0.json`, 1,741 fold-0 clips:
+
+  | slice | WER exp7 -> FOSD | change (95 %) | names | numbers | critical_ok |
+  |---|---|---|---|---|---|
+  | all turns (1,741) | 8.77 -> 9.78 | +1.01 [+0.61, +1.39] | 86.0 -> 85.1 | 96.3 -> 94.0 | 80.1 -> 76.5 |
+  | latest requests (515) | 9.06 -> 10.35 | +1.29 [+0.70, +1.88] | 88.4 -> 88.1 | 98.1 -> 94.4 | 76.1 -> 74.7 |
+  | earlier turns (1,226) | 8.51 -> 9.25 | +0.74 [+0.24, +1.23] | 84.0 -> 82.5 | 94.4 -> 93.5 | 82.8 -> 77.7 |
+
+  **The 13:45 rule FAILS clearly: hearing is worse** (WER up with the interval above 0, critical_ok -1.4, numbers
+  -3.7 on latest requests). Likely cause: FOSD's style (lower case, no punctuation, numbers as words) pulls the
+  readings away from train's (digits, capitals), as stated as the risk before the run. Under the goal this result is
+  reported only (the user decided to use the new ASR); the recommendation to the user is to keep the old five adapters.
+- 17:35: e2026 full adapter collected (`outputs/asr-ext-a/e2026/full/best`) and uploaded to acc3 as
+  `chmchm1201/lifemate-asr-e2026` (path `e2026/full/best`) for the final package run; e2027/e2028 come from
+  `chmchm1201/lifemate-asr-ext-b` (still RUNNING), asr_m10/b from `chmchm1201/lifemate-asr-avg5-full`.
+- 17:36: `chmchm1201/lifemate-asr-ext-b` COMPLETE (e2027 170.5 min, e2028 183.1 min, both exit 0); both
+  `full/best` adapters are in its output, attached to the package run with `--from-kernel`. Speech side of the final
+  model ready: e2026 + asr_m10 + b + e2027 + e2028 all on acc3.
+- **17:40, user decision after the fold-0 result: keep the OLD speech model** (0019's five view adapters asr_medium +
+  asr_m10 + b + s2027 + s2028). `scripts/plans/pkg_final.json` now uses that speech spec (same as pkg_0019b / pkg_k2);
+  the final model = p3all soup (a2026 + a2027) + 0019 speech. The FOSD adapters (e2026/e2027/e2028) are DROPPED.
+  Docker: `models/asr_base` and `models/asr_view` stay 0019's (already in the image), only `models/llm` changes.
+- 18:15: session 3 now also pushed automatically: `scratchpad/chain3.sh` (background) waits for each session-2 chain
+  to print "S2 DONE <slug>", then pushes `p3all-a3` (acc8) / `p3all-b3` (acc9) with the s2 plan, `--from-kernel` the
+  session-2 slug, skipped if `metrics.json` already says finished. Quota check 18:06: acc8 5.23 h / acc9 5.19 h used of
+  30 h (reset 21 Nov 07:00); planned use 11.6 + 11.6 + ~4 = ~27 h, about 3 h spare per account.
+- **15 Nov ~00:35, p3all session 1 done** (both `ddp` exit 0, 665 min): a2026 2,123 / 4,879 steps (items 8,492 /
+  19,513), a2027 2,108 / 4,879 (8,432); `finished` false as planned. `skipped` 1 (a2026) and 4 (a2027) = items longer
+  than `--max-seq-len` (encode returns None, train.py:237), not lost steps and not OOM (no `skipped_tokens` lines);
+  same rule as K1/K2. Session 2 RUNNING after queue retries: `vhiminh/lifemate-p3all-a2-r3` (acc8) and
+  `chngque/lifemate-p3all-b2-r2` (acc9), `--resume` from session 1; expected end ~12:30; session 3 then auto-pushed
+  (`p3all-a3` / `p3all-b3`), expected end ~16:30.
+- **15 Nov ~11:30, p3all session 2 done** (ddp exit 0, ~663 min each). Resume proof from the logs: a2026 "resumed ...
+  step 2123 of 4879, item 8492" -> 4,309 steps (item 17,236 / 19,513); a2027 "resumed ... step 2108 of 4879, item 8432"
+  -> 4,279 (17,116). `skipped` (cumulative, over-length rows) 7 and 10; 0 `skipped_tokens` (no OOM). Session 3 pushed
+  automatically: `vhiminh/lifemate-p3all-a3` RUNNING (570 steps left, ~3 h); `p3all-b3` (acc9, 600 left) being pushed.
+- 11:45: `chngque/lifemate-p3all-b3` RUNNING too. Quota left acc8 7.74 h / acc9 7.82 h (session 3 needs ~3.5 h).
+  Step 3 automated (`scratchpad/final.sh`, background): when both session-3 chains end, check `finished` and
+  steps == 4,879 (stop otherwise), collect both `adapter/` folders, upload to acc3 as `chmchm1201/lifemate-p3all-adapters`,
+  push `pkg-final` (pkg_final.json, same options as pkg-k2-r3: `--hours 3.0`, pinned pip, `lifemate-asr-avg5-full`),
+  wait and collect. Proof checks after it ends (same as pkg-k2-r3): <= 6B parameters, 0 errors, max <= 30 s,
+  peak + 1 GB <= 24 GB, 634 rows in id order, unique ids, keys, no malformed call; compare with 0019 and K2 files.
+- **15 Nov ~14:35, a2026 (copy A) DONE** (`vhiminh/lifemate-p3all-a3`, ddp exit 0, 183.9 min): resumed at step 4309 /
+  item 17236; `finished` true, **4,879 / 4,879 steps, 19,513 / 19,513 items**, 17.78 M tokens; skipped 8 over-length
+  rows in all three sessions (0 OOM). Waiting for a2027 (`p3all-b3`).
+- **15 Nov ~14:50, a2027 (copy B) DONE** (`chngque/lifemate-p3all-b3`, ddp exit 0, 194.0 min): resumed at step 4279 /
+  item 17116; `finished` true, **4,879 / 4,879 steps, 19,513 / 19,513 items**, 17.85 M tokens; skipped 11 over-length
+  rows in all (0 OOM). Step 2 proof passed for both copies; final.sh now collects the adapters and pushes `pkg-final`.
+- 15:00: adapters uploaded to acc3 (`chmchm1201/lifemate-p3all-adapters`: a2026/adapter, a2027/adapter, 244 MB each);
+  `chmchm1201/lifemate-pkg-final` RUNNING (inputs lifemate-data, lifemate-code, lifemate-asr-avg5-full,
+  lifemate-p3all-adapters); expected end ~17:00.
+- **15 Nov ~16:55, `chmchm1201/lifemate-pkg-final` COMPLETE** (export 4.0 min, solve 97.9 min, both exit 0;
+  `outputs/pkg-final`, JSON/logs only). Final model = p3all soup (a2026 + a2027) + 0019 speech. Proof checks, all PASS:
+  5,142,624,256 parameters (LLM 4,205,751,296 + ASR 936,872,960) <= 6B; 634/634 requests, 0 errors, 0 hard stops;
+  mean 9.13 s, p95 14.27 s, max 20.18 s (<= 30 s; none over the 27 s budget); peak 17.14 GB reserved / 16.33 GB
+  allocated (+1 GB = 18.1 <= 24); file 634 rows in public_test.jsonl order, 0 duplicates, keys id/tool_calls/state_hash,
+  0 malformed calls. Ends: act 506, ask 91, empty 37 (0019 package 494/100/40, K2 514/85/35). Same final state as
+  0019's package file 525/634, as K2's 528/634 (identical calls 370 / 366). File for the user's upload:
+  `outputs/final/submission_public_p3all.jsonl` (sha256 8fcc4bb8...). Next: Docker (models/llm replaced; speech unchanged).
+- **Public score of `submission_public_p3all.jsonl` (user upload, 15 Nov evening): 73.98** = NEW BEST (+3.36 vs K2
+  70.62, +4.26 vs 0019 69.72; beyond the ~1-1.5 paired public noise). The p3all soup + 0019 speech is the model
+  shipped in Docker (the 13:30 rule ">= 71.12" also passes).
+- `docker/README.md` updated for the final model: measured time/memory of `pkg-final` (mean 9.13 s, p95 14.27, max
+  20.18, 17.14 GB), LLM row (copies continued on all generated data), new Training step 2b (p3all plans, flags,
+  kernels, 4,879 steps, skipped over-length items), export command (`pkg_final.json`), Data: T2a-T10 now IN the model
+  (which are code-written and which Gemini-written), the public score 73.98 as the reason; FOSD adapters listed as
+  tried and dropped (CC BY 4.0). Final LLM download (`models/llm` of pkg-final, ~8 GB) running, sha256 check after.
+- **Docker for the final model (15 Nov ~17:30):** final LLM downloaded, sha256 of all 6 LLM files = `pkg-final`'s
+  `models/sha256.json`. `models/llm`, `sha256.json`, `parameters.json` replaced by hard links to `outputs/pkg-final/models`
+  (0019's copies stay in `outputs/pkg-0019b/models`); speech files unchanged (31 entries equal to 0019's). All 37 files in
+  `models/` re-hashed: ALL OK (LLM weights `b9d83b74...`, was `aeafa027...`). `package_data/` unchanged (the speech
+  readings are 0019's). Old archive renamed `lifemate_final_0019.tar.gz`, old image tagged `lifemate:final0019`;
+  `.gitignore` now `lifemate_final*.tar.gz`. Build of `lifemate:final` running.
+- Build (exit 0): image `lifemate:final` = `87a11145387e`. Inside, offline: README has no FILLED marks and the 73.98
+  line; parameters.json 5,142,624,256; LLM weights sha256 `b9d83b74ce80...` = sha256.json; torch 2.11.0+cu128,
+  transformers 5.22.1, peft 0.21.2, accelerate 1.15.0 (= Kaggle pins); a request to huggingface.co fails (no network).
+  Running: offline CPU float16 run of the first 2 public samples against `outputs/pkg-final/e2e/submission.jsonl`.
+- **Offline CPU run vs Kaggle (18:45):** `--network none`, float16, `--limit 2`: public_0002 (905 s on CPU, 2 steps) and
+  public_0003 (1,321 s, 5 steps): **tool calls and state hash identical to `outputs/pkg-final/e2e/submission.jsonl`**
+  for both; 0 errors; solve printed 5.143B parameters. Next: 1 train sample, then the default command.
+- **Train sample (19:05):** train_0001, CPU float16, offline: 5 calls, state hash = gold, **score 1.0** (train was seen in
+  training; this only shows the train-layout path works).
+- **Default command (19:10):** `docker run --rm --network none ... lifemate:final` (no command, so `predict.sh`) on a
+  one-sample public copy: exit 0, `/result/submission.jsonl` + `timing.jsonl` written (valid line); on CPU the speech step
+  took 88 s, so the 27 s budget left no LLM step (expected on CPU, same as 0019's check; on the T4 the max is 20.2 s).
+  Next: `docker save | pigz`, `pigz -t`, checksums, `docker rmi` + `docker load`, one sample from the loaded image.
+- **Final archive (19:16):** `docker save lifemate:final | pigz > lifemate_final.tar.gz` (both exit 0):
+  **13,762,538,299 bytes; SHA256 `6424f3af4645a4263e4d2c57adf489f12f36ce4493b0d7e49e5c7542dd75afc5`; MD5
+  `c260fb0821a42e52462c9fc7e5c9cf6a`**, repo root (gitignored). `pigz -t` OK; `docker rmi lifemate:final`, then
+  `docker load -i lifemate_final.tar.gz` -> image `87a11145387e` (the same ID as the build). Running: public_0002 from
+  the loaded image, offline, against the Kaggle line.
+- **Reload check (19:57):** public_0002 from the loaded image, offline, CPU float16 (932 s): tool calls and state hash
+  equal to the Kaggle line (`outputs/pkg-final/e2e/submission.jsonl`).
+
+### Final package — summary (15 Nov ~20:00)
+- **Shipped model:** LLM = p3all soup (0019's two view copies, each continued 4,879 steps on all 7,805 generated rows
+  + replay; mean of the two LoRA deltas merged) + 0019's speech (PhoWhisper-medium + exp7, medium10, B, s2027, s2028
+  readings view). Public **73.98** (best; K2 70.62, 0019 69.72). 5,142,624,256 parameters; Kaggle T4 check mean 9.13 s,
+  max 20.18 s, 0 errors, 17.14 GB peak.
+- **Files:** public file `outputs/final/submission_public_p3all.jsonl`; Docker archive `lifemate_final.tar.gz`
+  (13,762,538,299 bytes, SHA256 `6424f3af4645a4263e4d2c57adf489f12f36ce4493b0d7e49e5c7542dd75afc5`, MD5
+  `c260fb0821a42e52462c9fc7e5c9cf6a`, image `87a11145387e`); fallbacks kept: `lifemate_final_0019.tar.gz`
+  (image `lifemate:final0019`), K2 package on Kaggle (`chmchm1201/lifemate-pkg-k2-r3`).
+- Not shipped: FOSD speech adapters (fold-0 hearing worse; user kept the old speech model).
+- Left for the user: upload the archive to Google Drive and submit the portal form (link + checksum) by 16 Nov 23:59.
+- **15 Nov 21:06, portal Test Solution submitted** (user's request, through Claude in Chrome): archive uploaded by the
+  user to Drive of tranbadat26072004 (`/drive/u/1`; Drive shows 12.82 GB = 13,762,538,299 bytes), sharing set to
+  "Anyone with the link - Viewer"; a logged-out fetch of the link returns `lifemate_final.tar.gz` (13G).
+  Link `https://drive.google.com/file/d/1me4lfGd-XN7DXu0umZ4LGFrddQXcwIBs/view?usp=sharing`, MD5
+  `c260fb0821a42e52462c9fc7e5c9cf6a` (field checked = local md5sum). Portal: "Testing your solution... can take a few
+  hours, up to 24 hours" (1 test per day, reference only). The real submission waits for this result and the user's OK.

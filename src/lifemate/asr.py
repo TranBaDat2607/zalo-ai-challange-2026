@@ -239,14 +239,16 @@ class Whisper:
     """Any Whisper checkpoint, optionally with a fine-tuned LoRA adapter merged into it. ``adapter`` may join several
     adapters of the same base with "+": their deltas are averaged into one model of the same size."""
 
-    def __init__(self, name: str, adapter: str = None, edit=None):
+    def __init__(self, name: str, adapter: str = None, edit=None, device: str = None):
         """``edit``: a weight-space edit program (lifemate.wsp) applied to the averaged change before it is merged; None
-        merges as before."""
+        merges as before. ``device``: e.g. "cuda:1" to keep speech on a second GPU (a Kaggle T4 check only); default
+        the LLM's device."""
         from transformers import AutoProcessor, WhisperForConditionalGeneration
         # GPU: float16 as everywhere else. CPU (only a smoke test of the offline package): the LLM's CPU dtype, float32 unless
         # LIFEMATE_CPU_DTYPE says otherwise (bfloat16 lets both models fit in 16 GB of RAM).
         from .models import device_and_dtype
         self.device, self.dtype = device_and_dtype()
+        self.device = device or self.device
         adapters = [a for a in (adapter or "").split("+") if a]
         self.processor = AutoProcessor.from_pretrained(adapters[0] if adapters else name)
         self.model = WhisperForConditionalGeneration.from_pretrained(name, dtype=self.dtype).to(self.device).eval()
@@ -282,7 +284,7 @@ class Whisper:
             part = [audio[i] for i in index]
             feats = log_mel(self.processor.feature_extractor, part).to(self.device, dtype=self.dtype)
             start = [starts[i] for i in index] if starts else self.prompt
-            with torch.autocast("cuda", dtype=torch.float16) if self.device == "cuda" else contextlib.nullcontext():
+            with torch.autocast("cuda", dtype=torch.float16) if str(self.device).startswith("cuda") else contextlib.nullcontext():
                 ids = greedy_decode(self.model, feats, start, self.eos, token_limits(part))
             for i, row, text in zip(index, ids, self.processor.batch_decode(ids, skip_special_tokens=True)):
                 out[i] = text.strip()
@@ -377,11 +379,12 @@ class WhisperReadings:
     every pass runs at a merged model's speed. Distinct parameters: the base and the adapters (PhoWhisper-medium and
     five r32 adapters: 0.94B; the averaged model is computed from them at load time)."""
 
-    def __init__(self, name: str, adapters: str, edit=None):
-        """``edit``: weight-space edit of the main (averaged) reading only; the single readings stay as trained."""
+    def __init__(self, name: str, adapters: str, edit=None, device: str = None):
+        """``edit``: weight-space edit of the main (averaged) reading only; the single readings stay as trained.
+        ``device``: as for ``Whisper``."""
         from transformers import WhisperForConditionalGeneration
         paths = [a for a in adapters.split("+") if a]
-        self.main = Whisper(name, "+".join(paths), edit)
+        self.main = Whisper(name, "+".join(paths), edit, device)
         self.processor, self.prompt, self.eos = self.main.processor, self.main.prompt, self.main.eos
         self.device, self.dtype = self.main.device, self.main.dtype
         base = WhisperForConditionalGeneration.from_pretrained(name, dtype=self.dtype).to(self.device).eval()
@@ -408,7 +411,7 @@ class WhisperReadings:
         for k in range(self.swap.count):
             self.swap.use(k)
             for index, feats, limits in batches:
-                with torch.autocast("cuda", dtype=torch.float16) if self.device == "cuda" else contextlib.nullcontext():
+                with torch.autocast("cuda", dtype=torch.float16) if str(self.device).startswith("cuda") else contextlib.nullcontext():
                     ids = greedy_decode(self.single, feats, self.prompt, self.eos, limits)
                 for i, text in zip(index, self.processor.batch_decode(ids, skip_special_tokens=True)):
                     out[i][k] = text.strip()
@@ -422,7 +425,7 @@ class WhisperReadings:
         for k in range(self.swap.count):
             self.swap.use(k)
             for i, (f, limit, draft) in enumerate(zip(feats, limits, drafts)):
-                with torch.autocast("cuda", dtype=torch.float16) if self.device == "cuda" else contextlib.nullcontext():
+                with torch.autocast("cuda", dtype=torch.float16) if str(self.device).startswith("cuda") else contextlib.nullcontext():
                     ids, passes = lookup_decode(self.single, f, self.prompt, self.eos, limit, draft)
                 self.passes += passes
                 out[i][k] = self.processor.decode(ids, skip_special_tokens=True).strip()
