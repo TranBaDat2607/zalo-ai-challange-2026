@@ -5,7 +5,7 @@
 - key words wrong in all 5 readings (still wrong after restating): common or rare words, visible in context?"""
 import collections as C, json, sys, glob
 from pathlib import Path
-REPO = Path(".")
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
 from keyword_pool import toks, value_tokens, spans, NUMW, TIME, items, readings, freq  # noqa: E402
 from restate_effect import key_missing  # noqa: E402

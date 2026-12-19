@@ -14,7 +14,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-REPO = Path(".")
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src")); sys.path.insert(0, str(REPO / "scripts")); sys.path.insert(0, str(REPO / "scripts" / "notes"))
 from build_pairs import FILLERS  # noqa: E402
 from compare_notes import SPLITS, load  # noqa: E402

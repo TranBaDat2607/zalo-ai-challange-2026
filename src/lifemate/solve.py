@@ -62,6 +62,8 @@ def main(argv=None) -> None:
     ap.add_argument("--broaden-search", action="store_true", help="after an empty read with an optional name filter, read without it")
     ap.add_argument("--ask-bias", type=float, default=0.0, help="logit penalty on starting a sys.ask_missing_info call")
     ap.add_argument("--lookup", type=int, default=0, help="speed only: prompt-lookup drafts of up to N tokens (0 = off; see infer.Generator)")
+    ap.add_argument("--stack-model", default=None,
+                    help="lifemate.stack_view chooser (JSON): picks the main reading of the latest request among the readings")
     ap.add_argument("--asr-device", default=None,
                     help="Kaggle T4 check only: put the speech models on another GPU (e.g. cuda:1), since a 15 GB T4 cannot "
                          "hold both models; the package runs both on its one A30 (24 GB)")
@@ -107,6 +109,11 @@ def main(argv=None) -> None:
     if params >= 6e9:
         raise SystemExit("over the 6B parameter limit")
     gen = Generator(tokenizer, model, args.max_new_tokens, ask_bias=args.ask_bias, lookup=args.lookup)
+    stack = None
+    if args.stack_model:
+        from . import stack_view
+        stack = stack_view.load_model(args.stack_model)
+        print("stack model", args.stack_model, flush=True)
     warm_up(readers, gen)
 
     out = Path(args.out)
@@ -126,7 +133,8 @@ def main(argv=None) -> None:
                 paths = [str(Path(root) / split / a) for a in audio]
                 if args.view_adapters:  # braces on the latest request only, as in training (audio[-1] is the latest)
                     got = readers[0].transcribe(paths, 8, alternatives=[len(paths) - 1])
-                    texts = {a: view.build(r[0], r[1:]) if len(r) > 1 else r[0] for a, r in zip(audio, got)}
+                    texts = {a: view.build(stack_view.restack(r[0], r[1:], stack) if stack else r[0], r[1:])
+                             if len(r) > 1 else r[0] for a, r in zip(audio, got)}
                 else:
                     readings = [r.transcribe(paths, 8) for r in readers]
                     texts = {a: merge_readings([reading[i] for reading in readings]) for i, a in enumerate(audio)}

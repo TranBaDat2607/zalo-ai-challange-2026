@@ -1,4 +1,4 @@
-"""Local copy of the official LifeMate score (description.md, Evaluation).
+"""Local copy of the official LifeMate score (the organisers' task statement, Evaluation).
 
 "Identical" non-fuzzy arguments are compared strictly, so this can only be as harsh as the organisers' scorer or harsher.
 """

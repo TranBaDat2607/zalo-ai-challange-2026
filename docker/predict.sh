@@ -8,6 +8,8 @@ RESULT_DIR="${2:-/result}"
 # The final agent flags, as validated (see README.md). --lookup 10: prompt-lookup decoding, the same greedy tokens
 # up to fp16 near-ties, 37 % faster on validation (8 Nov 2026, log.md).
 SOLVE_FLAGS="--denoise --lookup 10"
+# The learned chooser over the five readings (lifemate/stack_view.py, 16 Nov 2026), when the package holds one.
+if [ -f /code/models/stack_model.json ]; then SOLVE_FLAGS="$SOLVE_FLAGS --stack-model /code/models/stack_model.json"; fi
 cd /code
 if [ -d /code/models/asr_view ]; then
     # The readings view: the base speech model and its adapters (export_models.py --asr-view-adapters), in the

@@ -13,7 +13,7 @@
     python scripts/kg.py cli ARGS...          any other kaggle command (not auth or config) under the account
 
 --account NAME (before the command) picks an account from ~/.kaggle/kg_accounts.json, for example
-{"main": {"user": "<your-kaggle-user>"}, "<account>": {"user": "<another-user>", "token_file": "~/.kaggle/<token file>"}}. An account
+{"main": {"user": "<your-kaggle-user>"}, "second": {"user": "<another-user>", "token_file": "~/.kaggle/<token file>"}}. An account
 with a token file hands that token to the Kaggle CLI in its environment; the file is read, never printed.
 """
 import argparse
@@ -35,7 +35,7 @@ DATA_SLUG, CODE_SLUG = "lifemate-data", "lifemate-code"
 # Kaggle's image can lag behind the newest model architectures.
 PIP = ["transformers", "peft", "accelerate"]
 ACCOUNTS = Path.home() / ".kaggle" / "kg_accounts.json"
-DEFAULT_USER = "<your-kaggle-user>"
+DEFAULT_USER = os.environ.get("KAGGLE_USERNAME", "<your-kaggle-user>")  # or pick one with --account
 # Kaggle CLI 2.2 prints these and still exits 0; a push can also go through with some inputs missing.
 SILENT_FAILURES = ("kernel push error", "dataset creation error", "dataset version creation error", "could not be added",
                    "client error", "could not submit", "could not find")
@@ -240,8 +240,8 @@ def main() -> None:
     p = sub.add_parser("push")
     p.add_argument("name")
     p.add_argument("module", help="module under lifemate, e.g. infer")
-    p.add_argument("--from-kernel", action="append", default=[], help="attach a kernel's output, e.g. <your-kaggle-user>/lifemate-x")
-    p.add_argument("--dataset", action="append", default=[], help="attach another dataset, e.g. <your-kaggle-user>/quan-transcribe-weights")
+    p.add_argument("--from-kernel", action="append", default=[], help="attach a kernel's output, e.g. OWNER/lifemate-x")
+    p.add_argument("--dataset", action="append", default=[], help="attach another dataset, e.g. OWNER/some-dataset")
     p.add_argument("--pip", action="append", default=[], help="extra pip requirement")
     p.add_argument("--no-pip", action="store_true", help="skip the transformers/peft/accelerate upgrade")
     p.add_argument("--no-gpu", action="store_true")

@@ -2,7 +2,7 @@
 restatement count on the probe runs' restated requests (fold models on 1,159 training samples, avg5 transcripts)."""
 import collections as C, json, sys, glob
 from pathlib import Path
-REPO = Path(".")
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
 from keyword_pool import toks, value_tokens, spans, NUMW, TIME, items, run, N, readings  # noqa: E402
 from restate_effect import key_missing  # noqa: E402

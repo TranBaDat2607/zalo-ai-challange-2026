@@ -3,7 +3,7 @@ Key word = a word of a gold argument value, a number word or a time word (keywor
 wrong in H (heard) and in R (restated), counted as multisets of gold key tokens missing from the text."""
 import collections as C, json, sys
 from pathlib import Path
-REPO = Path(".")
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src")); sys.path.insert(0, str(REPO / "scripts")); sys.path.insert(0, str(REPO / "scripts" / "notes"))
 sys.path.insert(0, str(Path(__file__).parent))
 from keyword_pool import toks, value_tokens, spans, NUMW, TIME, items, run, N  # noqa: E402  (runs the pool once)

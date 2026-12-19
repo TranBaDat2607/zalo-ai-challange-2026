@@ -2,7 +2,7 @@
 # retry_push.sh ACCOUNT OWNER BASE "PUSH OPTIONS" PLAN DEADLINE_HOURS
 # Push OWNER/lifemate-BASE as a jobs run of PLAN; while it sits QUEUED for 2 minutes, delete it and push BASE-r2,
 # BASE-r3, ... (up to 30 tries). Prints "STARTED <slug>" once one is RUNNING (or already finished).
-# Example: bash scripts/retry_push.sh <account> OWNER view-bench3 "--hours 1.0 --dataset OWNER/lifemate-asr-avg5-full" \
+# Example: bash scripts/retry_push.sh main OWNER view-bench3 "--hours 1.0 --dataset OWNER/lifemate-asr-avg5-full" \
 #          scripts/plans/view_bench.json 0.85
 cd "$(dirname "$0")/.." || exit 1
 acc=$1; owner=$2; base=$3; opts=$4; plan=$5; deadline=$6

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "lifemate"
 version = "0.1.0"
 description = "Voice-to-action agent for the Zalo AI Challenge 2026 LifeMate track"
-readme = "description.md"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",

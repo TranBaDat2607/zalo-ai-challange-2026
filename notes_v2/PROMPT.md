@@ -1,6 +1,6 @@
 # Task: worked notes v2 — rewrite the notes so they state rules, not outcomes
 
-You are working in `.` (Zalo AI Challenge 2026, LifeMate: spoken Vietnamese
+You are working in the repository root (Zalo AI Challenge 2026, LifeMate: spoken Vietnamese
 request → tool calls, scored on the final app state and call match). The deadline for the final Docker solution is
 16 Nov 2026, 23:59 GMT+7. Use GMT+7 for all times. Talk to the user in plain language; put technical detail in
 `log.md`.
@@ -61,7 +61,7 @@ Why — four causes, counted on the 40 B/C samples the notes made worse:
 - Do not modify v1 artifacts: `notes/` (v1 guide, inputs, parts, batches), `src/lifemate/notes.jsonl`. v2 lives in
   `notes_v2/` and `src/lifemate/notes_v2.jsonl`.
 - No Kaggle pushes, dataset uploads, git commits or pushes. Preparing a plan file is fine; pushing it is not.
-- Run Python that needs scikit-learn or scipy with `python`.
+- Run Python that needs scikit-learn or scipy with a Python environment that has them.
   Local data: `LIFEMATE_DATA=$PWD/train+public_test/train+public_test`. Tests:
   `LIFEMATE_DATA=$PWD/train+public_test/train+public_test python -m pytest -q tests` (53 pass now; keep them passing).
 
@@ -158,7 +158,7 @@ Stop when everything in section 5 holds, or after about 8 hours of work, or if y
 satisfy, a checker you cannot make reliable, a probe that will not separate v1). Then tell the user, in a few plain
 sentences: what was done, the probe result, whether the notes are ready for a validation run, and the exact commands
 that would launch it on Kaggle. The run needs about 9.5 GPU hours; say which account has that much left
-(`python scripts/kg.py --account <main|<account>|<account>> quota`), and that on main or <account> the datasets named below would first
+(`python scripts/kg.py --account <account> quota`), and that on another account the datasets named below would first
 have to be copied there. Commands: first the code upload (`python scripts/kg.py --account <account> code`, needed because
 `train.py` and `notes_v2.jsonl` changed), then the push, modelled on the `notes-folds` command in `log.md`
 (`kg.py --account <account> push --hours 11.5 --dataset OWNER/lifemate-asr-exp7 --dataset
